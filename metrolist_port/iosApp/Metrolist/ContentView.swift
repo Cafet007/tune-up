@@ -11,6 +11,8 @@ struct ContentView: View {
                     ProgressView()
                 } else if let message = viewModel.errorMessage {
                     ContentUnavailableView("Search Failed", systemImage: "exclamationmark.triangle", description: Text(message))
+                } else if viewModel.items.isEmpty && viewModel.hasSearched {
+                    ContentUnavailableView("No Results", systemImage: "magnifyingglass", description: Text("Try a different song or artist."))
                 } else if viewModel.items.isEmpty {
                     ContentUnavailableView("Search Songs", systemImage: "music.note.list")
                 } else {
@@ -100,6 +102,7 @@ private final class SearchViewModel: ObservableObject {
     @Published var items: [SearchItem] = []
     @Published var isLoading: Bool = false
     @Published var errorMessage: String?
+    @Published var hasSearched: Bool = false
 
     private let searchService = SearchService()
 
@@ -113,6 +116,7 @@ private final class SearchViewModel: ObservableObject {
 
         isLoading = true
         errorMessage = nil
+        hasSearched = true
 
         searchService.search(
             query: trimmedQuery,

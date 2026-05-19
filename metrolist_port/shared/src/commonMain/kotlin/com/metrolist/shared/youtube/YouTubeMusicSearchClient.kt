@@ -109,7 +109,7 @@ private object YouTubeMusicClient {
 private data class SearchBody(
     val context: InnertubeContext = InnertubeContext(),
     val query: String,
-    val params: String = YouTubeMusicClient.SONG_FILTER,
+    val params: String? = null,
 )
 
 @Serializable
