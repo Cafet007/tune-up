@@ -1,0 +1,138 @@
+Playback And Download Strategy
+==============================
+
+Why This Is The Hardest Area
+----------------------------
+
+Metrolist Android uses Media3/ExoPlayer, foreground services, MediaSession,
+DownloadManager, and SimpleCache. iOS needs a different design based on AVPlayer,
+AVAudioSession, system media controls, URLSession, and app-private file storage.
+
+Playback Resolver Flow
+----------------------
+
+Input:
+  - videoId.
+  - optional playlistId.
+  - preferred audio quality.
+  - optional session/cookie state.
+
+Shared resolver output:
+  - stream URL.
+  - selected audio format.
+  - content length.
+  - MIME type and codecs.
+  - expiry timestamp.
+  - video title/artist/duration/thumbnail.
+  - private/auth-required flag.
+
+Resolver order:
+  1. Call InnerTube player endpoint.
+  2. Check playability status.
+  3. Choose audio-only format.
+  4. Resolve direct URL or signatureCipher URL.
+  5. Apply n-transform if required.
+  6. Attach PoToken if required and available.
+  7. Validate or mark private/auth-required stream.
+  8. Return typed result or typed failure.
+
+iOS Playback Flow
+-----------------
+
+1. User taps a song.
+2. Swift playback controller asks shared resolver for playback data.
+3. Resolver returns stream URL and metadata.
+4. Swift creates AVPlayerItem.
+5. AVPlayer starts playback.
+6. App updates mini player, full player, and now-playing metadata.
+7. Before replaying an old URL, app checks expiry and resolves again if needed.
+
+Background Audio Flow
+---------------------
+
+1. Set AVAudioSession category to playback.
+2. Enable background audio capability.
+3. Register remote command handlers.
+4. Update MPNowPlayingInfoCenter.
+5. Handle interruption notifications.
+6. Handle route change notifications.
+
+Download Flow
+-------------
+
+1. User taps download.
+2. App resolves a fresh stream URL.
+3. App starts URLSessionDownloadTask.
+4. Temporary file is moved into app-private storage.
+5. Metadata is stored separately:
+      songId
+      title
+      artist
+      format
+      content length
+      local file path
+      downloadedAt
+6. Offline playback uses local file URL, not the expired YouTube stream URL.
+
+Important Download Rule
+-----------------------
+
+Never treat YouTube stream URLs as permanent. Store local file paths for
+downloaded tracks. Store stream URL expiry only for active streaming or active
+download refresh decisions.
+
+Cache Strategy
+--------------
+
+MVP:
+  No streaming cache. Only support current AVPlayer stream and explicit downloads.
+
+Useful personal app:
+  Add simple file cache for downloaded tracks.
+
+Later:
+  Add temporary streaming cache only if AVPlayer buffering is not good enough.
+
+Error Handling
+--------------
+
+Resolver errors:
+  - Network unavailable.
+  - Timeout.
+  - Player response unavailable.
+  - Login required.
+  - Age restricted.
+  - No audio format.
+  - Cipher failed.
+  - URL expired.
+
+Playback errors:
+  - AVPlayer failed.
+  - Stream stalled.
+  - Network lost.
+  - File missing.
+
+Download errors:
+  - URL expired before download finished.
+  - Disk full.
+  - Network interrupted.
+  - Server rejected range/request.
+  - User cancelled.
+
+Testing Priority
+----------------
+
+Test first:
+  - Audio format selection.
+  - Expiry timestamp calculation.
+  - Range/download metadata handling.
+  - Resolver fallback ordering.
+  - Offline file path lookup.
+
+Manual device test:
+  - Screen lock playback.
+  - Bluetooth route changes.
+  - AirPods pause/resume.
+  - Network loss during stream.
+  - Network loss during download.
+  - App restart after download.

@@ -1,0 +1,98 @@
+Metrolist iOS Porting Strategy Index
+====================================
+
+Purpose
+-------
+
+This folder divides the iOS port plan into ordered strategy documents. Read and
+execute them in filename order.
+
+Current workspace:
+  Android reference source: metrolist_source/
+  New iOS/KMP port:        metrolist_port/
+  Planning documents:      docs/
+
+Recommended Reading Order
+-------------------------
+
+00_porting_strategy_index.txt
+  Start here. Defines the order and phase gates.
+
+01_workspace_structure.txt
+  Defines how `metrolist_source`, `metrolist_port`, and `docs` should be used.
+
+02_phase_execution_order.txt
+  Defines the ordered phases from project setup to feature expansion.
+
+03_tech_stack_strategy.txt
+  Defines the recommended technologies and why they are chosen.
+
+04_shared_core_strategy.txt
+  Defines what Kotlin Multiplatform should own.
+
+05_ios_app_strategy.txt
+  Defines what the native SwiftUI iOS app should own.
+
+06_playback_download_strategy.txt
+  Defines the hardest part: YouTube stream resolution, AVPlayer playback, and
+  offline downloads.
+
+07_testing_installation_strategy.txt
+  Defines test layers, manual device checks, and personal installation flow.
+
+08_risks_and_decisions.txt
+  Lists known risks, decision points, and what should be postponed.
+
+Legacy full plan:
+  dockerawd.txt
+
+Phase Gate Rule
+---------------
+
+Do not start a later phase until the previous phase has a working build and its
+exit criteria are satisfied. The most important checkpoint is playback: avoid
+building advanced features until search plus one-track playback works on a real
+iPhone.
+
+Execution Summary
+-----------------
+
+Phase 0:
+  Create project shape in `metrolist_port`.
+
+Phase 1:
+  Port portable networking and search.
+
+Phase 2:
+  Build stream resolver prototype.
+
+Phase 3:
+  Play one track with AVPlayer.
+
+Phase 4:
+  Add background audio and lock-screen controls.
+
+Phase 5:
+  Add local library, settings, and state restore.
+
+Phase 6:
+  Add offline downloads and cache.
+
+Phase 7:
+  Add lyrics, account support, LastFM, recognition, stats, widgets, and other
+  advanced features.
+
+Recommended Stopping Points
+---------------------------
+
+Proof of concept:
+  Complete phases 0 through 2.
+
+Playable MVP:
+  Complete phases 0 through 4.
+
+Useful personal port:
+  Complete phases 0 through 6.
+
+Feature-rich port:
+  Complete phases 0 through 7.

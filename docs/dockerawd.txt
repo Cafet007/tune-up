@@ -1,0 +1,619 @@
+Metrolist iOS Port Plan
+=======================
+
+Workspace
+---------
+
+Source Android project:
+  metrolist_source/
+
+Target iOS/KMP port:
+  metrolist_port/
+
+Supporting docs and planning:
+  docs/
+
+Goal
+----
+
+Create a personal-use iOS port of Metrolist while preserving as much reusable Kotlin
+logic as practical. The port should start with a small playable MVP, then expand toward
+feature parity.
+
+This is not a direct Android-to-iOS compile. The Android app is built around Jetpack
+Compose, Android services, Media3/ExoPlayer, Room, DataStore, Hilt, Android resources,
+widgets, notifications, and foreground services. iOS needs native equivalents for the
+app shell, playback, background audio, storage, permissions, and system integration.
+
+Recommended Direction
+---------------------
+
+Use Kotlin Multiplatform for reusable logic and SwiftUI for the iOS app shell.
+
+Reusable candidates:
+  - YouTube/InnerTube request models and parsers.
+  - Search, browse, album, artist, playlist, and metadata parsing.
+  - Lyrics provider logic.
+  - LastFM, KuGou, LrcLib, BetterLyrics, Paxsenix, Shazam network models.
+  - Shared domain models and mapping code.
+
+Rewrite for iOS:
+  - App entry point and navigation.
+  - UI.
+  - Playback engine.
+  - Background audio and lock-screen controls.
+  - Downloads/cache.
+  - Local database setup.
+  - Preferences.
+  - Image loading.
+  - Notifications/widgets.
+  - Android Auto/Cast/Quick Settings equivalents, likely omitted at first.
+
+Target Architecture
+-------------------
+
+metrolist_port/
+  shared/
+    Kotlin Multiplatform module.
+    Holds shared models, provider APIs, parser logic, resolver interfaces, and tests.
+
+  iosApp/
+    SwiftUI app.
+    Owns navigation, UI, AVPlayer playback, background audio, local storage adapters,
+    iOS permissions, lock-screen commands, and app lifecycle.
+
+  androidCompatNotes/
+    Optional notes or temporary migration mapping files.
+
+Suggested shared module packages:
+  com.metrolist.shared.models
+  com.metrolist.shared.youtube
+  com.metrolist.shared.lyrics
+  com.metrolist.shared.providers
+  com.metrolist.shared.playback
+  com.metrolist.shared.storage
+  com.metrolist.shared.settings
+
+Phased Roadmap
+--------------
+
+Phase 0: Groundwork And Project Shape
+
+Goal:
+  Prepare `metrolist_port` so the iOS port has a stable home before feature work
+  begins.
+
+Covers:
+  - Milestone 0: Inventory And Setup.
+
+Main work:
+  - Create the `metrolist_port` project structure.
+  - Scaffold Kotlin Multiplatform `shared`.
+  - Scaffold SwiftUI `iosApp`.
+  - Decide package/module names.
+  - Map reusable Android modules from `metrolist_source`.
+  - List Android-only dependencies and their iOS replacements.
+
+Exit criteria:
+  - Empty iOS app launches in simulator.
+  - Shared module compiles for iOS simulator.
+  - Android source remains available as reference in `metrolist_source`.
+  - A dependency replacement table exists.
+
+Phase 1: Portable Core And Search
+
+Goal:
+  Prove SwiftUI can call shared Kotlin code and render real YouTube Music data.
+
+Covers:
+  - Milestone 1: Shared Networking Foundation.
+  - Milestone 2: iOS MVP Search UI.
+
+Main work:
+  - Port YouTube client constants, request models, and response models.
+  - Replace JVM-only Ktor/OkHttp usage with KMP-compatible networking.
+  - Add iOS Darwin HTTP engine.
+  - Port basic search and suggestions.
+  - Build SwiftUI search screen and result list.
+  - Add fixture tests for parsing.
+
+Exit criteria:
+  - iOS app can search YouTube Music.
+  - Search results render in SwiftUI.
+  - Shared parsing tests pass.
+  - No playback code is required yet.
+
+Phase 2: Stream Resolver Prototype
+
+Goal:
+  Resolve one normal public YouTube Music track into a playable audio stream URL.
+
+Covers:
+  - Milestone 3: Playback Resolver.
+
+Main work:
+  - Define shared `PlaybackResolver` API.
+  - Port InnerTube `player` endpoint models.
+  - Port audio-only format selection.
+  - Port stream expiry handling.
+  - Port or replace signature timestamp logic.
+  - Isolate cipher, n-transform, and PoToken logic behind interfaces.
+  - Add deterministic resolver tests.
+
+Exit criteria:
+  - Given a public `videoId`, shared code returns:
+      stream URL
+      selected audio format
+      content length
+      expiry timestamp
+      basic video metadata
+  - Resolver failures produce typed errors.
+  - Tests cover format choice and expiry behavior.
+
+Phase 3: First iOS Playback
+
+Goal:
+  Play a resolved stream URL with native iOS audio APIs.
+
+Covers:
+  - Milestone 4: Native iOS Playback.
+
+Main work:
+  - Implement Swift `PlaybackController` using AVPlayer.
+  - Configure AVAudioSession playback mode.
+  - Connect search result selection to playback.
+  - Add play, pause, seek, next, previous, and queue basics.
+  - Refresh expired stream URLs before reuse.
+  - Add basic now-playing metadata.
+
+Exit criteria:
+  - User can search, select a public track, and play it.
+  - Playback survives basic foreground/background transitions.
+  - Queue state is visible in the app.
+  - Expired URLs are refreshed instead of reused.
+
+Phase 4: Background Audio And System Integration
+
+Goal:
+  Make playback behave like a real iOS music app.
+
+Covers:
+  - Remaining parts of Milestone 4.
+
+Main work:
+  - Enable background audio capability.
+  - Add MPRemoteCommandCenter controls.
+  - Add MPNowPlayingInfoCenter metadata/artwork.
+  - Handle interruptions, route changes, headphones, Bluetooth, and app lifecycle.
+  - Add lock-screen state tests where possible and manual device test checklist.
+
+Exit criteria:
+  - Playback continues with screen locked.
+  - Lock-screen controls work.
+  - Metadata and artwork show correctly.
+  - Audio resumes or pauses correctly after interruptions.
+
+Phase 5: Local Library, Settings, And State Restore
+
+Goal:
+  Make the app useful beyond one-session playback.
+
+Covers:
+  - Milestone 5: Local Library And Persistence.
+
+Main work:
+  - Choose storage approach:
+      SQLDelight/shared SQLite
+      Room KMP
+      or Swift-native persistence for early MVP
+  - Implement library save/remove.
+  - Persist queue and last playback item.
+  - Persist settings.
+  - Add schema/query tests.
+
+Exit criteria:
+  - Saved songs survive app restart.
+  - Queue can be restored.
+  - Basic settings persist.
+  - Database layer has tests.
+
+Phase 6: Offline Downloads And Cache
+
+Goal:
+  Add personal offline listening.
+
+Covers:
+  - Milestone 6: Downloads And Cache.
+
+Main work:
+  - Implement iOS download manager with URLSessionDownloadTask or equivalent.
+  - Store files in app-private storage.
+  - Store metadata separately from stream URL.
+  - Track progress, completion, failure, removal.
+  - Refresh stream URLs before download when needed.
+  - Add offline playback path.
+
+Exit criteria:
+  - User can download one selected track.
+  - User can play the downloaded track offline.
+  - User can delete the downloaded file.
+  - Download metadata stays consistent after app restart.
+
+Phase 7: Feature Expansion
+
+Goal:
+  Bring over high-value Metrolist features after the iOS foundation is stable.
+
+Covers:
+  - Milestone 7: Lyrics And Providers.
+  - Milestone 8: Account And Personal YouTube Data.
+  - Milestone 9: Advanced Feature Parity.
+
+Main work:
+  - Add lyrics providers and synced lyrics UI.
+  - Add optional account/cookie support using Keychain.
+  - Add LastFM scrobbling.
+  - Add music recognition if feasible.
+  - Add stats/wrapped screens.
+  - Add sleep timer.
+  - Add widgets/Siri shortcuts if useful.
+
+Exit criteria:
+  - Lyrics work for common tracks.
+  - Authenticated requests are optional and secure.
+  - Advanced features do not destabilize playback.
+
+Phase Priority Summary
+----------------------
+
+Must happen first:
+  0. Groundwork And Project Shape.
+  1. Portable Core And Search.
+  2. Stream Resolver Prototype.
+  3. First iOS Playback.
+
+Needed for a daily-use app:
+  4. Background Audio And System Integration.
+  5. Local Library, Settings, And State Restore.
+  6. Offline Downloads And Cache.
+
+Nice after the app is stable:
+  7. Feature Expansion.
+
+Recommended Stopping Points
+---------------------------
+
+Proof of concept:
+  Complete phases 0 through 2.
+
+Playable MVP:
+  Complete phases 0 through 4.
+
+Useful personal port:
+  Complete phases 0 through 6.
+
+Feature-rich port:
+  Complete phases 0 through 7.
+
+Porting Principles
+------------------
+
+1. Build the smallest end-to-end music flow first.
+2. Keep Android source readable and mostly untouched during early exploration.
+3. Extract shared code only when a feature is proven useful on iOS.
+4. Prefer native iOS platform APIs for playback and system integration.
+5. Hide unstable YouTube stream-resolving behavior behind interfaces.
+6. Add deterministic tests around parsing, stream URL selection, expiry handling,
+   and provider response mapping.
+7. Avoid blocking the MVP on advanced Android-only features.
+
+Milestone 0: Inventory And Setup
+--------------------------------
+
+Purpose:
+  Establish the port workspace and decide exactly what can be reused.
+
+Tasks:
+  - Create the initial `metrolist_port` project structure.
+  - Add a Kotlin Multiplatform `shared` module.
+  - Add an Xcode/SwiftUI `iosApp` target.
+  - Document the Android module mapping from `metrolist_source`.
+  - Identify Android-only imports in reusable modules.
+  - List dependencies that need iOS replacements.
+
+Deliverables:
+  - Empty iOS app builds and launches.
+  - Shared module compiles for iOS simulator.
+  - Dependency replacement table.
+
+Milestone 1: Shared Networking Foundation
+-----------------------------------------
+
+Purpose:
+  Make provider networking portable before touching full playback.
+
+Tasks:
+  - Move pure models from `innertube` into `shared`.
+  - Replace JVM-only Ktor engines with platform engines:
+      Android/JVM: OkHttp
+      iOS: Darwin
+  - Replace Android/JVM-only logging with a small shared logger interface.
+  - Replace direct `java.io.File`, `java.net.Proxy`, and Android APIs with
+    expect/actual wrappers where needed.
+  - Add tests for YouTube client context construction.
+  - Add tests for parsing representative player/search/browse responses from fixtures.
+
+Deliverables:
+  - `shared` can call basic search/suggestions endpoints on iOS.
+  - Search result models are usable from Swift.
+
+Milestone 2: iOS MVP Search UI
+------------------------------
+
+Purpose:
+  Prove the iOS shell can consume shared Kotlin results.
+
+Tasks:
+  - Build SwiftUI screens:
+      Search
+      Search results
+      Basic song detail
+  - Add image loading using native iOS APIs or a small Swift package.
+  - Add loading, empty, and error states.
+  - Bridge Kotlin coroutines/flows into Swift async usage.
+
+Deliverables:
+  - Search YouTube Music from iOS.
+  - Display songs/albums/artists/playlists.
+  - Tap a song and view metadata.
+
+Milestone 3: Playback Resolver
+------------------------------
+
+Purpose:
+  Port enough YouTube stream resolution for one song to play.
+
+Tasks:
+  - Move stream format selection into shared code.
+  - Extract a `PlaybackResolver` interface:
+      input: videoId, playlistId, auth/session state, desired quality
+      output: stream URL, format, expiry, metadata, private/auth flags
+  - Port InnerTube `player` calls.
+  - Port signature timestamp handling or replace it with an iOS-compatible path.
+  - Port or replace cipher/signature/n-parameter transformation.
+  - Port PoToken generation only if required; isolate behind an interface.
+  - Add tests for:
+      audio-only format selection
+      URL expiry timestamp handling
+      direct URL vs signatureCipher resolution decision
+      fallback client order
+
+Deliverables:
+  - Shared resolver returns a playable stream URL for normal public tracks.
+  - iOS app can request a fresh stream URL.
+
+Milestone 4: Native iOS Playback
+--------------------------------
+
+Purpose:
+  Play resolved streams with iOS-native audio APIs.
+
+Tasks:
+  - Implement AVPlayer-based playback service in Swift.
+  - Configure `AVAudioSession` for playback.
+  - Add play, pause, seek, next, previous, queue basics.
+  - Refresh expired stream URLs before reuse.
+  - Add remote command center controls.
+  - Add now-playing metadata and artwork.
+  - Add background audio entitlement/capability.
+
+Deliverables:
+  - Search a song and play it.
+  - Playback continues when the app backgrounds.
+  - Lock-screen controls work.
+
+Milestone 5: Local Library And Persistence
+------------------------------------------
+
+Purpose:
+  Build the offline app state needed for daily use.
+
+Options:
+  - Use SQLDelight in shared for cross-platform database logic.
+  - Use Room KMP if the project accepts its constraints.
+  - Use native Swift persistence for early MVP, then migrate later.
+
+Recommended first pass:
+  Use SQLDelight or a thin SQLite wrapper for shared library data.
+
+Tasks:
+  - Define tables for songs, albums, artists, playlists, formats, lyrics, history.
+  - Port essential migrations manually.
+  - Add settings storage abstraction:
+      Android source equivalent: DataStore
+      iOS implementation: UserDefaults or file-backed storage
+  - Add tests for schema creation and common DAO queries.
+
+Deliverables:
+  - Save songs to local library.
+  - Persist queue and last playback state.
+  - Persist basic settings.
+
+Milestone 6: Downloads And Cache
+--------------------------------
+
+Purpose:
+  Add personal offline playback.
+
+Tasks:
+  - Decide cache format:
+      raw AVAsset download
+      custom file cache
+      URLSessionDownloadTask into app storage
+  - Store downloaded streams under app-private storage.
+  - Store format metadata and expiry separately.
+  - Avoid assuming stream URLs are permanent.
+  - Add download queue, progress, pause/cancel/remove.
+  - Add tests for cache key, expiry, partial download cleanup, and metadata updates.
+
+Deliverables:
+  - Download selected track for offline use.
+  - Play downloaded track without network.
+  - Remove downloaded track.
+
+Milestone 7: Lyrics And Providers
+---------------------------------
+
+Purpose:
+  Bring over high-value music-client features after playback is stable.
+
+Tasks:
+  - Port lyrics provider registry.
+  - Port LrcLib, KuGou, BetterLyrics, Paxsenix provider logic where possible.
+  - Build synced lyrics UI in SwiftUI.
+  - Add lyrics translation/resync later.
+
+Deliverables:
+  - Display lyrics for playing song.
+  - Support synced line lyrics.
+
+Milestone 8: Account And Personal YouTube Data
+----------------------------------------------
+
+Purpose:
+  Add optional cookie/session support for personal library and private uploads.
+
+Tasks:
+  - Build secure credential storage using Keychain.
+  - Port cookie parsing and SAPISID auth header generation.
+  - Add visitorData/dataSyncId persistence.
+  - Support private/uploaded tracks only after normal public playback is stable.
+
+Deliverables:
+  - Optional authenticated requests.
+  - Personal library features begin working.
+
+Milestone 9: Advanced Feature Parity
+------------------------------------
+
+Candidates:
+  - Listen Together.
+  - LastFM scrobbling.
+  - Music recognition.
+  - Equalizer.
+  - Sleep timer.
+  - Stats/wrapped screens.
+  - Widgets.
+  - Siri shortcuts.
+  - AirPlay support.
+
+Likely Android-only or low-priority:
+  - Android Auto.
+  - Google Cast.
+  - Quick Settings tile.
+  - Android app widgets.
+  - Android foreground-service notification behavior.
+
+Technical Risks
+---------------
+
+High risk:
+  - YouTube player endpoint behavior changes.
+  - Cipher and n-parameter transformation.
+  - PoToken generation on iOS.
+  - Long-running background download behavior.
+  - Private/uploaded tracks requiring cookie-authenticated stream URLs.
+
+Medium risk:
+  - Kotlin/Native interop ergonomics from Swift.
+  - Database migration complexity.
+  - Compose-to-SwiftUI UI rewrite scope.
+  - AVPlayer behavior with YouTube adaptive audio URLs.
+
+Low risk:
+  - Search and metadata parsing.
+  - Lyrics provider HTTP calls.
+  - Local settings.
+  - Basic library screens.
+
+Testing Strategy
+----------------
+
+Shared Kotlin tests:
+  - YouTube client context construction.
+  - JSON parsing fixtures.
+  - Audio format selection.
+  - Stream URL expiry handling.
+  - Fallback client ordering.
+  - Provider search/result mapping.
+  - Lyrics parsing.
+
+iOS tests:
+  - Playback state transitions.
+  - URL refresh before expiry.
+  - Queue operations.
+  - Database persistence.
+  - Download cache lifecycle.
+
+Manual device tests:
+  - Background playback.
+  - Lock-screen controls.
+  - Network loss/retry.
+  - AirPods/Bluetooth route changes.
+  - App termination and state restore.
+  - Offline playback.
+
+Suggested First Sprint
+----------------------
+
+1. Scaffold `metrolist_port/shared` and `metrolist_port/iosApp`.
+2. Compile an empty iOS app.
+3. Move only YouTube client models and basic search models into shared.
+4. Make one search request from iOS simulator.
+5. Render search results in SwiftUI.
+6. Add fixture tests for search parsing.
+
+Suggested Second Sprint
+-----------------------
+
+1. Extract `PlaybackResolver` interface.
+2. Port player endpoint response models.
+3. Implement audio format selection tests.
+4. Resolve one public song stream URL.
+5. Play that URL using AVPlayer.
+6. Add stream expiry refresh logic.
+
+Definition Of MVP
+-----------------
+
+The iOS MVP is complete when:
+  - App launches on iPhone simulator and device.
+  - User can search YouTube Music.
+  - User can select a public song.
+  - App resolves a playable stream URL.
+  - AVPlayer plays, pauses, seeks, and resumes.
+  - Background audio and lock-screen controls work.
+  - Basic errors are shown clearly.
+
+Definition Of Useful Personal Port
+----------------------------------
+
+The personal-use port is useful when:
+  - Search and playback are stable for common tracks.
+  - Queue and mini-player work.
+  - Library saves favorite songs/playlists.
+  - Downloads work for selected tracks.
+  - Lyrics display for common tracks.
+  - Settings persist.
+  - Stream URL expiry and network retry are handled.
+
+Notes
+-----
+
+Do not try to port every feature at once. Playback is the center of gravity.
+Once search plus one-track playback works, every later feature has a concrete
+integration point.
+
+Keep Android-specific source in `metrolist_source` as the reference implementation.
+Use `metrolist_port` for new iOS/KMP code so experiments do not destabilize the
+original Android project.

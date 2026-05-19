@@ -1,0 +1,117 @@
+Testing And Installation Strategy
+=================================
+
+Testing Layers
+--------------
+
+Layer 1: Shared Kotlin unit tests
+  Run on every shared change.
+
+Test:
+  - JSON fixture parsing.
+  - YouTube client context construction.
+  - Search result mapping.
+  - Player response mapping.
+  - Audio format selection.
+  - Stream expiry.
+  - Lyrics parsing.
+  - Provider result mapping.
+
+Layer 2: iOS unit tests
+  Run for native Swift code.
+
+Test:
+  - Playback state machine.
+  - Queue operations.
+  - Download metadata.
+  - Settings adapter.
+  - Keychain adapter behavior with mocked storage if needed.
+
+Layer 3: iOS integration tests
+  Run after core screens exist.
+
+Test:
+  - Search screen loads.
+  - Search result tap starts resolver.
+  - Playback controller receives stream data.
+  - Download controller stores metadata.
+
+Layer 4: Manual real-device tests
+  Required for media behavior.
+
+Test:
+  - Install on personal iPhone.
+  - Play one public track.
+  - Lock screen playback.
+  - Control Center controls.
+  - Bluetooth/AirPods.
+  - Network loss.
+  - Offline downloaded track.
+  - App restart and restore.
+
+Fixture Strategy
+----------------
+
+Store representative JSON fixtures in:
+  metrolist_port/fixtures/
+
+Recommended fixtures:
+  - search_song_response.json
+  - search_album_response.json
+  - player_public_track_response.json
+  - player_no_audio_response.json
+  - lyrics_lrc_response.json
+  - lyrics_plain_response.json
+
+Avoid tests that depend on live YouTube responses for normal unit testing. Use
+live checks only as optional manual or integration diagnostics.
+
+Personal iPhone Installation
+----------------------------
+
+Recommended development install:
+  Xcode direct install.
+
+Flow:
+  1. Connect iPhone to Mac.
+  2. Open `metrolist_port/iosApp` in Xcode.
+  3. Select your personal development team.
+  4. Select your iPhone as run target.
+  5. Enable Developer Mode on iPhone if prompted.
+  6. Press Run.
+  7. Xcode builds, signs, installs, and launches the app.
+
+Later options:
+  TestFlight for wireless beta installs.
+  Ad Hoc IPA for registered devices.
+  App Store only if public release is ever intended.
+
+Build Checks By Phase
+---------------------
+
+Phase 0:
+  - Shared module compiles.
+  - Empty iOS app launches.
+
+Phase 1:
+  - Shared parser tests pass.
+  - iOS search screen renders.
+
+Phase 2:
+  - Resolver tests pass.
+  - One public stream URL resolves.
+
+Phase 3:
+  - One track plays in foreground.
+
+Phase 4:
+  - One track plays with screen locked.
+
+Phase 5:
+  - Library persists after restart.
+
+Phase 6:
+  - Downloaded track plays offline.
+
+Phase 7:
+  - Advanced feature tests are added per feature.

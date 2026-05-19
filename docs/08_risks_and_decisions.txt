@@ -1,0 +1,116 @@
+Risks And Decisions
+===================
+
+Highest Technical Risks
+-----------------------
+
+YouTube stream resolving:
+  InnerTube behavior can change. Cipher, n-transform, PoToken, and fallback
+  clients are fragile.
+
+iOS playback compatibility:
+  AVPlayer may behave differently from ExoPlayer with certain adaptive audio
+  streams.
+
+Background behavior:
+  iOS background audio and downloads have strict lifecycle rules.
+
+Downloads:
+  YouTube stream URLs expire. Downloads must refresh URLs and store local files,
+  not stream URLs.
+
+Private/uploaded tracks:
+  These may require cookies and special authenticated requests.
+
+Interop:
+  Swift calling Kotlin coroutines and flows can become awkward if APIs are not
+  designed carefully.
+
+Important Decisions
+-------------------
+
+UI:
+  Use SwiftUI, not direct Compose port.
+
+Playback:
+  Use AVPlayer, not a Media3 imitation.
+
+Database:
+  Prefer SQLDelight unless Room KMP proves simpler after a prototype.
+
+Shared code:
+  Reuse models, parsing, providers, and resolver logic.
+
+Authentication:
+  Make account/cookie support optional and postpone until public playback works.
+
+Downloads:
+  Use local file storage. Do not depend on cached YouTube stream URLs.
+
+Postpone Until After Playable MVP
+---------------------------------
+
+Postpone:
+  - Account login/cookie UI.
+  - Private uploads.
+  - Full library migration.
+  - Downloads.
+  - Lyrics translation.
+  - LastFM scrobbling.
+  - Music recognition.
+  - Widgets.
+  - Siri shortcuts.
+  - Stats/wrapped.
+  - Equalizer.
+
+Do First
+--------
+
+Do first:
+  - Empty app.
+  - Search.
+  - Resolve one stream.
+  - Play one stream.
+  - Background playback.
+
+Risk Controls
+-------------
+
+Use interfaces:
+  Hide YouTube resolver internals behind `PlaybackResolver`.
+
+Use fixtures:
+  Keep representative JSON samples for stable tests.
+
+Use typed errors:
+  Do not let resolver failures become generic exceptions.
+
+Use native APIs:
+  Let iOS handle playback, lock-screen controls, and downloads where possible.
+
+Keep Android reference:
+  Use `metrolist_source` to compare behavior when the iOS port diverges.
+
+Decision Log Template
+---------------------
+
+Decision:
+  Short decision title.
+
+Date:
+  YYYY-MM-DD.
+
+Context:
+  What problem was being solved?
+
+Choice:
+  What was selected?
+
+Alternatives:
+  What was rejected?
+
+Reason:
+  Why this choice is best for the port now.
+
+Revisit when:
+  Conditions that should trigger another look.

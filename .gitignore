@@ -1,0 +1,17 @@
+.DS_Store
+
+# Local Android reference checkout. Keep this out of the port repository.
+metrolist_source/
+
+# Local iPhone/Xcode smoke-test app. The real app lives in metrolist_port/iosApp.
+test_app/
+
+# Build outputs and local tool state.
+.gradle/
+build/
+**/build/
+DerivedData/
+
+# Xcode user-local files.
+xcuserdata/
+*.xcuserstate
