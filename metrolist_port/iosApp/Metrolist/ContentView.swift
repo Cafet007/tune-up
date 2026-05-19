@@ -2,29 +2,137 @@ import SwiftUI
 import Shared
 
 struct ContentView: View {
-    private let sharedMessage = SharedGreeting().message()
-    private let phase = SharedBuildInfo.shared.phase()
+    @StateObject private var viewModel = SearchViewModel()
 
     var body: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "music.note.list")
-                .font(.system(size: 56, weight: .semibold))
-                .foregroundStyle(.tint)
-
-            Text("Metrolist")
-                .font(.largeTitle.bold())
-
-            Text(sharedMessage)
-                .font(.headline)
-                .foregroundStyle(.secondary)
-
-            Text("\(phase) iOS/KMP scaffold is running.")
-                .font(.body)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 24)
+        NavigationStack {
+            Group {
+                if viewModel.isLoading && viewModel.items.isEmpty {
+                    ProgressView()
+                } else if let message = viewModel.errorMessage {
+                    ContentUnavailableView("Search Failed", systemImage: "exclamationmark.triangle", description: Text(message))
+                } else if viewModel.items.isEmpty {
+                    ContentUnavailableView("Search Songs", systemImage: "music.note.list")
+                } else {
+                    List(viewModel.items, id: \.id) { item in
+                        SearchResultRow(item: item)
+                    }
+                    .listStyle(.plain)
+                }
+            }
+            .navigationTitle("Metrolist")
+            .searchable(text: $viewModel.query, prompt: "Search songs")
+            .onSubmit(of: .search) {
+                viewModel.search()
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        viewModel.search()
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                    }
+                    .disabled(viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || viewModel.isLoading)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if viewModel.isLoading && !viewModel.items.isEmpty {
+                    ProgressView()
+                        .padding(12)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.bottom, 12)
+                }
+            }
         }
-        .padding()
+    }
+}
+
+private struct SearchResultRow: View {
+    let item: SearchItem
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ArtworkView(urlString: item.thumbnailUrl)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.title)
+                    .font(.headline)
+                    .lineLimit(2)
+
+                if !item.subtitle.isEmpty {
+                    Text(item.subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            }
+
+            Spacer(minLength: 8)
+        }
+        .padding(.vertical, 6)
+    }
+}
+
+private struct ArtworkView: View {
+    let urlString: String?
+
+    var body: some View {
+        AsyncImage(url: urlString.flatMap(URL.init(string:))) { image in
+            image
+                .resizable()
+                .scaledToFill()
+        } placeholder: {
+            ZStack {
+                Rectangle()
+                    .fill(.quaternary)
+                Image(systemName: "music.note")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 56, height: 56)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+@MainActor
+private final class SearchViewModel: ObservableObject {
+    @Published var query: String = ""
+    @Published var items: [SearchItem] = []
+    @Published var isLoading: Bool = false
+    @Published var errorMessage: String?
+
+    private let searchService = SearchService()
+
+    func search() {
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedQuery.isEmpty else {
+            items = []
+            errorMessage = nil
+            return
+        }
+
+        isLoading = true
+        errorMessage = nil
+
+        searchService.search(
+            query: trimmedQuery,
+            onSuccess: { [weak self] result in
+                Task { @MainActor in
+                    self?.items = result.items
+                    self?.isLoading = false
+                }
+            },
+            onFailure: { [weak self] message in
+                Task { @MainActor in
+                    self?.errorMessage = message
+                    self?.isLoading = false
+                }
+            }
+        )
+    }
+
+    deinit {
+        searchService.close()
     }
 }
 
