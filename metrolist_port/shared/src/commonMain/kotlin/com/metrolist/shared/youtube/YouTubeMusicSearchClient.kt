@@ -102,7 +102,6 @@ private object YouTubeMusicClient {
     const val WEB_REMIX_CLIENT_VERSION = "1.20260213.01.00"
     const val WEB_REMIX_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
-    const val SONG_FILTER = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
 }
 
 @Serializable

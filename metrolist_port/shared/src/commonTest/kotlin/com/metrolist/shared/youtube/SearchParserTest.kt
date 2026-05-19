@@ -3,6 +3,7 @@ package com.metrolist.shared.youtube
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 
 class SearchParserTest {
     @Test
@@ -24,6 +25,21 @@ class SearchParserTest {
         assertEquals("https://example.test/large.jpg", item.thumbnailUrl)
         assertEquals("Daft Punk • Discovery • 5:20", item.subtitle)
         assertFalse(item.explicit)
+    }
+
+    @Test
+    fun detectsRegionUnavailableMessage() {
+        val error = assertFailsWith<SearchUnavailableException> {
+            SearchParser.parseSongs(
+                query = "daft punk",
+                jsonText = regionUnavailableFixture,
+            )
+        }
+
+        assertEquals(
+            "YouTube Music is not available in this region. Turn on VPN and try again.",
+            error.message,
+        )
     }
 }
 
@@ -88,6 +104,33 @@ private val searchResponseFixture =
                     ]
                   }
                 }
+              }
+            }
+          ]
+        }
+      }
+    }
+    """.trimIndent()
+
+private val regionUnavailableFixture =
+    """
+    {
+      "contents": {
+        "sectionListRenderer": {
+          "contents": [
+            {
+              "itemSectionRenderer": {
+                "contents": [
+                  {
+                    "messageRenderer": {
+                      "text": {
+                        "runs": [
+                          { "text": "YouTube Music is not available in your area" }
+                        ]
+                      }
+                    }
+                  }
+                ]
               }
             }
           ]

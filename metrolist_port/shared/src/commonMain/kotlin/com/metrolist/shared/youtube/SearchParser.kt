@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -18,8 +19,11 @@ internal object SearchParser {
         query: String,
         jsonText: String,
     ): SearchResult {
+        detectUnavailablePlainText(jsonText)
+
         val root = json.parseToJsonElement(jsonText).objectOrNull()
             ?: return SearchResult(query = query, items = emptyList())
+        detectUnavailableMessage(root)
 
         val renderers = root
             .obj("contents")
@@ -108,6 +112,34 @@ internal object SearchParser {
     private fun looksLikeDuration(value: String): Boolean =
         value.isNotBlank() && value.all { it.isDigit() || it == ':' } && ':' in value
 
+    private fun detectUnavailablePlainText(jsonText: String) {
+        if (jsonText.contains("not available in your area", ignoreCase = true) ||
+            jsonText.contains("not available in your country", ignoreCase = true)
+        ) {
+            throw SearchUnavailableException(regionUnavailableMessage)
+        }
+    }
+
+    private fun detectUnavailableMessage(root: JsonObject) {
+        val text = root.collectText().joinToString(separator = " ").lowercase()
+        if (text.contains("not available in your area") ||
+            text.contains("not available in your country") ||
+            text.contains("youtube music is not available")
+        ) {
+            throw SearchUnavailableException(regionUnavailableMessage)
+        }
+    }
+
+    private fun JsonElement.collectText(): List<String> =
+        when (this) {
+            is JsonArray -> flatMap { it.collectText() }
+            is JsonObject -> buildList {
+                string("text")?.let(::add)
+                values.forEach { addAll(it.collectText()) }
+            }
+            else -> emptyList()
+        }
+
     private fun JsonElement.objectOrNull(): JsonObject? = this as? JsonObject
 
     private fun JsonObject.obj(name: String): JsonObject? = this[name]?.objectOrNull()
@@ -119,9 +151,12 @@ internal object SearchParser {
     private fun JsonArray.lastObject(): JsonObject? = lastOrNull()?.objectOrNull()
 
     private fun JsonObject.string(name: String): String? =
-        this[name]?.jsonPrimitive?.contentOrNull
+        (this[name] as? JsonPrimitive)?.contentOrNull
 
     @Suppress("unused")
     private fun JsonObject.boolean(name: String): Boolean? =
         this[name]?.jsonPrimitive?.booleanOrNull
+
+    private const val regionUnavailableMessage =
+        "YouTube Music is not available in this region. Turn on VPN and try again."
 }

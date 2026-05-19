@@ -10,7 +10,7 @@ struct ContentView: View {
                 if viewModel.isLoading && viewModel.items.isEmpty {
                     ProgressView()
                 } else if let message = viewModel.errorMessage {
-                    ContentUnavailableView("Search Failed", systemImage: "exclamationmark.triangle", description: Text(message))
+                    ContentUnavailableView(viewModel.errorTitle, systemImage: viewModel.errorIcon, description: Text(message))
                 } else if viewModel.items.isEmpty && viewModel.hasSearched {
                     ContentUnavailableView("No Results", systemImage: "magnifyingglass", description: Text("Try a different song or artist."))
                 } else if viewModel.items.isEmpty {
@@ -111,6 +111,7 @@ private final class SearchViewModel: ObservableObject {
         guard !trimmedQuery.isEmpty else {
             items = []
             errorMessage = nil
+            hasSearched = false
             return
         }
 
@@ -137,6 +138,23 @@ private final class SearchViewModel: ObservableObject {
 
     deinit {
         searchService.close()
+    }
+
+    var errorTitle: String {
+        guard let errorMessage else {
+            return "Search Failed"
+        }
+
+        if errorMessage.localizedCaseInsensitiveContains("VPN") ||
+            errorMessage.localizedCaseInsensitiveContains("region") {
+            return "YouTube Music Unavailable"
+        }
+
+        return "Search Failed"
+    }
+
+    var errorIcon: String {
+        errorTitle == "YouTube Music Unavailable" ? "network.slash" : "exclamationmark.triangle"
     }
 }
 
