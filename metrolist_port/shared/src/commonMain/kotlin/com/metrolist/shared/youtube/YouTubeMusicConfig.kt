@@ -6,6 +6,7 @@ internal object YouTubeMusicConfig {
     const val ORIGIN_YOUTUBE_MUSIC = "https://music.youtube.com"
     const val REFERER_YOUTUBE_MUSIC = "$ORIGIN_YOUTUBE_MUSIC/"
     const val API_URL_YOUTUBE_MUSIC = "$ORIGIN_YOUTUBE_MUSIC/youtubei/v1/"
+    const val API_URL_YOUTUBE = "https://youtubei.googleapis.com/youtubei/v1/"
     const val WEB_REMIX_CLIENT_ID = "67"
     const val WEB_REMIX_CLIENT_VERSION = "1.20260213.01.00"
     const val WEB_REMIX_USER_AGENT =
@@ -25,6 +26,11 @@ internal data class InnertubeContext(
         val gl: String = "US",
         val hl: String = "en",
         val visitorData: String? = null,
+        val osName: String? = null,
+        val osVersion: String? = null,
+        val deviceMake: String? = null,
+        val deviceModel: String? = null,
+        val androidSdkVersion: String? = null,
     )
 
     @Serializable

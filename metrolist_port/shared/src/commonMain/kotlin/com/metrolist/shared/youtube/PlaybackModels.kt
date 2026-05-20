@@ -11,6 +11,7 @@ data class PlaybackResolveResult(
     val contentLengthText: String?,
     val expiresInSecondsText: String?,
     val audioQuality: String?,
+    val sourceClient: String,
 )
 
 class PlaybackResolveException(

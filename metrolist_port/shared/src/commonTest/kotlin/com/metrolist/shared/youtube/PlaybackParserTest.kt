@@ -10,6 +10,7 @@ class PlaybackParserTest {
         val result = PlaybackParser.parse(
             videoId = "abc123",
             jsonText = directAudioFixture,
+            sourceClient = "iOS",
         )
 
         assertEquals("abc123", result.videoId)
@@ -22,6 +23,7 @@ class PlaybackParserTest {
         assertEquals("1234567", result.contentLengthText)
         assertEquals("21540", result.expiresInSecondsText)
         assertEquals("AUDIO_QUALITY_MEDIUM", result.audioQuality)
+        assertEquals("iOS", result.sourceClient)
     }
 
     @Test
@@ -30,6 +32,7 @@ class PlaybackParserTest {
             PlaybackParser.parse(
                 videoId = "abc123",
                 jsonText = cipherAudioFixture,
+                sourceClient = "YouTube Music Web",
             )
         }
 
@@ -45,6 +48,7 @@ class PlaybackParserTest {
             PlaybackParser.parse(
                 videoId = "abc123",
                 jsonText = blockedFixture,
+                sourceClient = "iOS",
             )
         }
 

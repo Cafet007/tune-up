@@ -12,6 +12,7 @@ internal object PlaybackParser {
     fun parse(
         videoId: String,
         jsonText: String,
+        sourceClient: String,
     ): PlaybackResolveResult {
         val response = json.decodeFromString<PlayerResponse>(jsonText)
         val status = response.playabilityStatus?.status
@@ -40,6 +41,7 @@ internal object PlaybackParser {
             contentLengthText = format.contentLength?.takeIf { it.isNotBlank() },
             expiresInSecondsText = response.streamingData?.expiresInSeconds?.takeIf { it.isNotBlank() },
             audioQuality = format.audioQuality,
+            sourceClient = sourceClient,
         )
     }
 

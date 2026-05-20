@@ -137,6 +137,7 @@ private struct PlaybackResolveSheet: View {
 
                         PlaybackInfoRow(label: "Format", value: result.mimeType)
                         PlaybackInfoRow(label: "Bitrate", value: result.bitrateText)
+                        PlaybackInfoRow(label: "Client", value: result.sourceClient)
 
                         if let duration = result.durationText {
                             PlaybackInfoRow(label: "Duration", value: duration)

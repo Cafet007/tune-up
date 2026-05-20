@@ -71,28 +71,117 @@ internal class YouTubeMusicPlaybackClient {
     }
 
     suspend fun resolve(videoId: String): PlaybackResolveResult {
-        val body = httpClient.post("${YouTubeMusicConfig.API_URL_YOUTUBE_MUSIC}player") {
+        val failures = mutableListOf<String>()
+
+        for (client in playbackClients) {
+            try {
+                val body = fetchPlayerResponse(videoId = videoId, client = client)
+                return PlaybackParser.parse(
+                    videoId = videoId,
+                    jsonText = body,
+                    sourceClient = client.displayName,
+                )
+            } catch (throwable: Throwable) {
+                failures += "${client.displayName}: ${throwable.message ?: "failed"}"
+            }
+        }
+
+        throw PlaybackResolveException(
+            failures.lastOrNull()
+                ?: "Playback resolve failed for all clients",
+        )
+    }
+
+    private suspend fun fetchPlayerResponse(
+        videoId: String,
+        client: PlaybackClient,
+    ): String =
+        httpClient.post("${client.apiBaseUrl}player") {
             contentType(ContentType.Application.Json)
             header("Accept", "application/json")
             header("Accept-Language", "en-US,en;q=0.9")
             header("Cache-Control", "no-cache")
-            header("Origin", YouTubeMusicConfig.ORIGIN_YOUTUBE_MUSIC)
-            header("User-Agent", YouTubeMusicConfig.WEB_REMIX_USER_AGENT)
+            header("User-Agent", client.userAgent)
             header("X-Goog-Api-Format-Version", "1")
-            header("X-YouTube-Client-Name", YouTubeMusicConfig.WEB_REMIX_CLIENT_ID)
-            header("X-YouTube-Client-Version", YouTubeMusicConfig.WEB_REMIX_CLIENT_VERSION)
-            header("X-Origin", YouTubeMusicConfig.ORIGIN_YOUTUBE_MUSIC)
-            header("Referer", YouTubeMusicConfig.REFERER_YOUTUBE_MUSIC)
+            header("X-YouTube-Client-Name", client.clientId)
+            header("X-YouTube-Client-Version", client.clientVersion)
+            client.origin?.let { origin ->
+                header("Origin", origin)
+                header("X-Origin", origin)
+            }
+            client.referer?.let { header("Referer", it) }
             parameter("prettyPrint", false)
-            setBody(PlayerBody(videoId = videoId))
+            setBody(
+                PlayerBody(
+                    context = InnertubeContext(client = client.toContextClient()),
+                    videoId = videoId,
+                ),
+            )
         }.bodyAsText()
-
-        return PlaybackParser.parse(videoId = videoId, jsonText = body)
-    }
 
     fun close() {
         httpClient.close()
     }
+}
+
+private val playbackClients = listOf(
+    PlaybackClient(
+        displayName = "iOS",
+        clientName = "IOS",
+        clientVersion = "21.03.1",
+        clientId = "5",
+        userAgent = "com.google.ios.youtube/21.03.1 (iPhone16,2; U; CPU iOS 18_2 like Mac OS X;)",
+        osName = "iOS",
+        osVersion = "18.2.22C152",
+    ),
+    PlaybackClient(
+        displayName = "iPadOS",
+        clientName = "IOS",
+        clientVersion = "21.03.3",
+        clientId = "5",
+        userAgent = "com.google.ios.youtube/21.03.3 (iPad7,6; U; CPU iPadOS 17_7_10 like Mac OS X; en-US)",
+        osName = "iPadOS",
+        osVersion = "17.7.10.21H450",
+        deviceMake = "Apple",
+        deviceModel = "iPad7,6",
+    ),
+    PlaybackClient(
+        displayName = "YouTube Music Web",
+        clientName = "WEB_REMIX",
+        clientVersion = YouTubeMusicConfig.WEB_REMIX_CLIENT_VERSION,
+        clientId = YouTubeMusicConfig.WEB_REMIX_CLIENT_ID,
+        userAgent = YouTubeMusicConfig.WEB_REMIX_USER_AGENT,
+        apiBaseUrl = YouTubeMusicConfig.API_URL_YOUTUBE_MUSIC,
+        origin = YouTubeMusicConfig.ORIGIN_YOUTUBE_MUSIC,
+        referer = YouTubeMusicConfig.REFERER_YOUTUBE_MUSIC,
+    ),
+)
+
+private data class PlaybackClient(
+    val displayName: String,
+    val clientName: String,
+    val clientVersion: String,
+    val clientId: String,
+    val userAgent: String,
+    val apiBaseUrl: String = YouTubeMusicConfig.API_URL_YOUTUBE,
+    val origin: String? = null,
+    val referer: String? = null,
+    val osName: String? = null,
+    val osVersion: String? = null,
+    val deviceMake: String? = null,
+    val deviceModel: String? = null,
+    val androidSdkVersion: String? = null,
+) {
+    fun toContextClient(): InnertubeContext.Client =
+        InnertubeContext.Client(
+            clientName = clientName,
+            clientVersion = clientVersion,
+            osName = osName,
+            osVersion = osVersion,
+            deviceMake = deviceMake,
+            deviceModel = deviceModel,
+            androidSdkVersion = androidSdkVersion,
+        )
 }
 
 @Serializable
