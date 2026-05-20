@@ -17,10 +17,10 @@ class PlaybackParserTest {
         assertEquals("One More Time", result.title)
         assertEquals("Daft Punk", result.author)
         assertEquals("5:20", result.durationText)
-        assertEquals("https://example.test/audio.webm", result.streamUrl)
-        assertEquals("audio/webm; codecs=\"opus\"", result.mimeType)
-        assertEquals("128 kbps", result.bitrateText)
-        assertEquals("1234567", result.contentLengthText)
+        assertEquals("https://example.test/audio.m4a", result.streamUrl)
+        assertEquals("audio/mp4; codecs=\"mp4a.40.2\"", result.mimeType)
+        assertEquals("127 kbps", result.bitrateText)
+        assertEquals("7654321", result.contentLengthText)
         assertEquals("21540", result.expiresInSecondsText)
         assertEquals("AUDIO_QUALITY_MEDIUM", result.audioQuality)
         assertEquals("iOS", result.sourceClient)
@@ -79,6 +79,7 @@ private val directAudioFixture =
             "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
             "bitrate": 129000,
             "averageBitrate": 127000,
+            "contentLength": "7654321",
             "audioQuality": "AUDIO_QUALITY_MEDIUM"
           },
           {

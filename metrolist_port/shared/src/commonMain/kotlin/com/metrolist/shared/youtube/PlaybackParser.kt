@@ -79,8 +79,8 @@ internal object PlaybackParser {
 
     private fun PlayerFormat.mimePreferenceScore(): Int =
         when {
-            mimeType?.startsWith("audio/webm", ignoreCase = true) == true -> 2
-            mimeType?.startsWith("audio/mp4", ignoreCase = true) == true -> 1
+            mimeType?.startsWith("audio/mp4", ignoreCase = true) == true -> 2
+            mimeType?.startsWith("audio/webm", ignoreCase = true) == true -> 1
             else -> 0
         }
 
