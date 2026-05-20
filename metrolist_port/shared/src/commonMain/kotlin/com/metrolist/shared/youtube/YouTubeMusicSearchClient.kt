@@ -71,17 +71,17 @@ internal class YouTubeMusicSearchClient {
     }
 
     suspend fun searchSongs(query: String): SearchResult {
-        val body = httpClient.post("${YouTubeMusicClient.API_URL_YOUTUBE_MUSIC}search") {
+        val body = httpClient.post("${YouTubeMusicConfig.API_URL_YOUTUBE_MUSIC}search") {
             contentType(ContentType.Application.Json)
             header("Accept", "application/json")
             header("Accept-Language", "en-US,en;q=0.9")
             header("Cache-Control", "no-cache")
-            header("User-Agent", YouTubeMusicClient.WEB_REMIX_USER_AGENT)
+            header("User-Agent", YouTubeMusicConfig.WEB_REMIX_USER_AGENT)
             header("X-Goog-Api-Format-Version", "1")
-            header("X-YouTube-Client-Name", YouTubeMusicClient.WEB_REMIX_CLIENT_ID)
-            header("X-YouTube-Client-Version", YouTubeMusicClient.WEB_REMIX_CLIENT_VERSION)
-            header("X-Origin", YouTubeMusicClient.ORIGIN_YOUTUBE_MUSIC)
-            header("Referer", YouTubeMusicClient.REFERER_YOUTUBE_MUSIC)
+            header("X-YouTube-Client-Name", YouTubeMusicConfig.WEB_REMIX_CLIENT_ID)
+            header("X-YouTube-Client-Version", YouTubeMusicConfig.WEB_REMIX_CLIENT_VERSION)
+            header("X-Origin", YouTubeMusicConfig.ORIGIN_YOUTUBE_MUSIC)
+            header("Referer", YouTubeMusicConfig.REFERER_YOUTUBE_MUSIC)
             parameter("prettyPrint", false)
             setBody(SearchBody(query = query))
         }.bodyAsText()
@@ -94,47 +94,9 @@ internal class YouTubeMusicSearchClient {
     }
 }
 
-private object YouTubeMusicClient {
-    const val ORIGIN_YOUTUBE_MUSIC = "https://music.youtube.com"
-    const val REFERER_YOUTUBE_MUSIC = "$ORIGIN_YOUTUBE_MUSIC/"
-    const val API_URL_YOUTUBE_MUSIC = "$ORIGIN_YOUTUBE_MUSIC/youtubei/v1/"
-    const val WEB_REMIX_CLIENT_ID = "67"
-    const val WEB_REMIX_CLIENT_VERSION = "1.20260213.01.00"
-    const val WEB_REMIX_USER_AGENT =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
-}
-
 @Serializable
 private data class SearchBody(
     val context: InnertubeContext = InnertubeContext(),
     val query: String,
     val params: String? = null,
 )
-
-@Serializable
-private data class InnertubeContext(
-    val client: Client = Client(),
-    val request: Request = Request(),
-    val user: User = User(),
-) {
-    @Serializable
-    data class Client(
-        val clientName: String = "WEB_REMIX",
-        val clientVersion: String = YouTubeMusicClient.WEB_REMIX_CLIENT_VERSION,
-        val gl: String = "US",
-        val hl: String = "en",
-        val visitorData: String? = null,
-    )
-
-    @Serializable
-    data class Request(
-        val internalExperimentFlags: List<String> = emptyList(),
-        val useSsl: Boolean = true,
-    )
-
-    @Serializable
-    data class User(
-        val lockedSafetyMode: Boolean = false,
-        val onBehalfOfUser: String? = null,
-    )
-}

@@ -1,0 +1,127 @@
+package com.metrolist.shared.youtube
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+
+class PlaybackParserTest {
+    @Test
+    fun parsesBestDirectAudioFormat() {
+        val result = PlaybackParser.parse(
+            videoId = "abc123",
+            jsonText = directAudioFixture,
+        )
+
+        assertEquals("abc123", result.videoId)
+        assertEquals("One More Time", result.title)
+        assertEquals("Daft Punk", result.author)
+        assertEquals("5:20", result.durationText)
+        assertEquals("https://example.test/audio.webm", result.streamUrl)
+        assertEquals("audio/webm; codecs=\"opus\"", result.mimeType)
+        assertEquals("128 kbps", result.bitrateText)
+        assertEquals("1234567", result.contentLengthText)
+        assertEquals("21540", result.expiresInSecondsText)
+        assertEquals("AUDIO_QUALITY_MEDIUM", result.audioQuality)
+    }
+
+    @Test
+    fun reportsCipherRequirementWhenDirectUrlIsMissing() {
+        val error = assertFailsWith<PlaybackResolveException> {
+            PlaybackParser.parse(
+                videoId = "abc123",
+                jsonText = cipherAudioFixture,
+            )
+        }
+
+        assertEquals(
+            "Audio stream needs cipher/n-transform handling before playback. This is the next porting step.",
+            error.message,
+        )
+    }
+
+    @Test
+    fun reportsPlayabilityStatusReason() {
+        val error = assertFailsWith<PlaybackResolveException> {
+            PlaybackParser.parse(
+                videoId = "abc123",
+                jsonText = blockedFixture,
+            )
+        }
+
+        assertEquals("This video is unavailable", error.message)
+    }
+}
+
+private val directAudioFixture =
+    """
+    {
+      "playabilityStatus": {
+        "status": "OK"
+      },
+      "streamingData": {
+        "expiresInSeconds": "21540",
+        "adaptiveFormats": [
+          {
+            "itag": 137,
+            "url": "https://example.test/video.mp4",
+            "mimeType": "video/mp4; codecs=\"avc1\"",
+            "bitrate": 4000000,
+            "width": 1920,
+            "height": 1080
+          },
+          {
+            "itag": 140,
+            "url": "https://example.test/audio.m4a",
+            "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+            "bitrate": 129000,
+            "averageBitrate": 127000,
+            "audioQuality": "AUDIO_QUALITY_MEDIUM"
+          },
+          {
+            "itag": 251,
+            "url": "https://example.test/audio.webm",
+            "mimeType": "audio/webm; codecs=\"opus\"",
+            "bitrate": 132000,
+            "averageBitrate": 128000,
+            "contentLength": "1234567",
+            "audioQuality": "AUDIO_QUALITY_MEDIUM"
+          }
+        ]
+      },
+      "videoDetails": {
+        "videoId": "abc123",
+        "title": "One More Time",
+        "author": "Daft Punk",
+        "lengthSeconds": "320"
+      }
+    }
+    """.trimIndent()
+
+private val cipherAudioFixture =
+    """
+    {
+      "playabilityStatus": {
+        "status": "OK"
+      },
+      "streamingData": {
+        "adaptiveFormats": [
+          {
+            "itag": 251,
+            "signatureCipher": "s=encrypted&url=https%3A%2F%2Fexample.test%2Faudio.webm",
+            "mimeType": "audio/webm; codecs=\"opus\"",
+            "bitrate": 132000
+          }
+        ]
+      }
+    }
+    """.trimIndent()
+
+private val blockedFixture =
+    """
+    {
+      "playabilityStatus": {
+        "status": "ERROR",
+        "reason": "This video is unavailable"
+      }
+    }
+    """.trimIndent()

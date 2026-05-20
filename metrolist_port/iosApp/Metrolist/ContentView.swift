@@ -17,7 +17,12 @@ struct ContentView: View {
                     ContentUnavailableView("Search Songs", systemImage: "music.note.list")
                 } else {
                     List(viewModel.items, id: \.id) { item in
-                        SearchResultRow(item: item)
+                        Button {
+                            viewModel.resolvePlayback(for: item)
+                        } label: {
+                            SearchResultRow(item: item)
+                        }
+                        .buttonStyle(.plain)
                     }
                     .listStyle(.plain)
                 }
@@ -44,6 +49,15 @@ struct ContentView: View {
                         .background(.regularMaterial, in: Capsule())
                         .padding(.bottom, 12)
                 }
+            }
+            .sheet(isPresented: $viewModel.isPlaybackSheetPresented) {
+                PlaybackResolveSheet(
+                    item: viewModel.selectedPlaybackItem,
+                    result: viewModel.playbackResult,
+                    errorMessage: viewModel.playbackErrorMessage,
+                    isResolving: viewModel.isResolvingPlayback
+                )
+                .presentationDetents([.medium, .large])
             }
         }
     }
@@ -96,6 +110,82 @@ private struct ArtworkView: View {
     }
 }
 
+private struct PlaybackResolveSheet: View {
+    let item: SearchItem?
+    let result: PlaybackResolveResult?
+    let errorMessage: String?
+    let isResolving: Bool
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let item {
+                    Section {
+                        SearchResultRow(item: item)
+                    }
+                }
+
+                Section {
+                    if isResolving {
+                        HStack(spacing: 12) {
+                            ProgressView()
+                            Text("Resolving stream")
+                        }
+                    } else if let result {
+                        Label("Stream resolved", systemImage: "checkmark.circle")
+                            .foregroundStyle(.green)
+
+                        PlaybackInfoRow(label: "Format", value: result.mimeType)
+                        PlaybackInfoRow(label: "Bitrate", value: result.bitrateText)
+
+                        if let duration = result.durationText {
+                            PlaybackInfoRow(label: "Duration", value: duration)
+                        }
+
+                        if let expiry = result.expiresInSecondsText {
+                            PlaybackInfoRow(label: "Expires", value: "\(expiry)s")
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Stream URL")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(result.streamUrl)
+                                .font(.caption2)
+                                .textSelection(.enabled)
+                                .lineLimit(4)
+                        }
+                        .padding(.vertical, 4)
+                    } else if let errorMessage {
+                        Label("Playback blocked", systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.orange)
+
+                        Text(errorMessage)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .navigationTitle("Playback")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
+private struct PlaybackInfoRow: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        HStack {
+            Text(label)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 12)
+            Text(value)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+}
+
 @MainActor
 private final class SearchViewModel: ObservableObject {
     @Published var query: String = ""
@@ -103,8 +193,14 @@ private final class SearchViewModel: ObservableObject {
     @Published var isLoading: Bool = false
     @Published var errorMessage: String?
     @Published var hasSearched: Bool = false
+    @Published var selectedPlaybackItem: SearchItem?
+    @Published var playbackResult: PlaybackResolveResult?
+    @Published var playbackErrorMessage: String?
+    @Published var isResolvingPlayback: Bool = false
+    @Published var isPlaybackSheetPresented: Bool = false
 
     private let searchService = SearchService()
+    private let playbackService = PlaybackResolverService()
 
     func search() {
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -136,8 +232,33 @@ private final class SearchViewModel: ObservableObject {
         )
     }
 
+    func resolvePlayback(for item: SearchItem) {
+        selectedPlaybackItem = item
+        playbackResult = nil
+        playbackErrorMessage = nil
+        isResolvingPlayback = true
+        isPlaybackSheetPresented = true
+
+        playbackService.resolve(
+            videoId: item.id,
+            onSuccess: { [weak self] result in
+                Task { @MainActor in
+                    self?.playbackResult = result
+                    self?.isResolvingPlayback = false
+                }
+            },
+            onFailure: { [weak self] message in
+                Task { @MainActor in
+                    self?.playbackErrorMessage = message
+                    self?.isResolvingPlayback = false
+                }
+            }
+        )
+    }
+
     deinit {
         searchService.close()
+        playbackService.close()
     }
 
     var errorTitle: String {

@@ -1,0 +1,41 @@
+package com.metrolist.shared.youtube
+
+import kotlinx.serialization.Serializable
+
+internal object YouTubeMusicConfig {
+    const val ORIGIN_YOUTUBE_MUSIC = "https://music.youtube.com"
+    const val REFERER_YOUTUBE_MUSIC = "$ORIGIN_YOUTUBE_MUSIC/"
+    const val API_URL_YOUTUBE_MUSIC = "$ORIGIN_YOUTUBE_MUSIC/youtubei/v1/"
+    const val WEB_REMIX_CLIENT_ID = "67"
+    const val WEB_REMIX_CLIENT_VERSION = "1.20260213.01.00"
+    const val WEB_REMIX_USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+}
+
+@Serializable
+internal data class InnertubeContext(
+    val client: Client = Client(),
+    val request: Request = Request(),
+    val user: User = User(),
+) {
+    @Serializable
+    data class Client(
+        val clientName: String = "WEB_REMIX",
+        val clientVersion: String = YouTubeMusicConfig.WEB_REMIX_CLIENT_VERSION,
+        val gl: String = "US",
+        val hl: String = "en",
+        val visitorData: String? = null,
+    )
+
+    @Serializable
+    data class Request(
+        val internalExperimentFlags: List<String> = emptyList(),
+        val useSsl: Boolean = true,
+    )
+
+    @Serializable
+    data class User(
+        val lockedSafetyMode: Boolean = false,
+        val onBehalfOfUser: String? = null,
+    )
+}
