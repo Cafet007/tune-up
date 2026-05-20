@@ -76,6 +76,8 @@ struct ContentView: View {
                     result: viewModel.playbackResult,
                     errorMessage: viewModel.playbackErrorMessage,
                     playerErrorMessage: viewModel.playerErrorMessage,
+                    playerStatusText: viewModel.playerStatusText,
+                    playbackElapsedText: viewModel.playbackElapsedText,
                     isResolving: viewModel.isResolvingPlayback,
                     isPlaying: viewModel.isPlaying,
                     onTogglePlayback: {
@@ -83,6 +85,9 @@ struct ContentView: View {
                     },
                     onStop: {
                         viewModel.stopPlayback()
+                    },
+                    onPlayTestTone: {
+                        viewModel.playTestTone()
                     }
                 )
                 .presentationDetents([.medium, .large])
@@ -144,10 +149,13 @@ private struct PlaybackResolveSheet: View {
     let result: PlaybackResolveResult?
     let errorMessage: String?
     let playerErrorMessage: String?
+    let playerStatusText: String?
+    let playbackElapsedText: String
     let isResolving: Bool
     let isPlaying: Bool
     let onTogglePlayback: () -> Void
     let onStop: () -> Void
+    let onPlayTestTone: () -> Void
 
     var body: some View {
         NavigationStack {
@@ -185,6 +193,13 @@ private struct PlaybackResolveSheet: View {
                         }
                         .padding(.vertical, 4)
 
+                        Button {
+                            onPlayTestTone()
+                        } label: {
+                            Label("Test Tone", systemImage: "waveform")
+                        }
+                        .buttonStyle(.bordered)
+
                         if let playerErrorMessage {
                             Label("Audio failed", systemImage: "speaker.slash")
                                 .foregroundStyle(.red)
@@ -196,6 +211,8 @@ private struct PlaybackResolveSheet: View {
                         PlaybackInfoRow(label: "Format", value: result.mimeType)
                         PlaybackInfoRow(label: "Bitrate", value: result.bitrateText)
                         PlaybackInfoRow(label: "Client", value: result.sourceClient)
+                        PlaybackInfoRow(label: "Player", value: playerStatusText ?? "Starting")
+                        PlaybackInfoRow(label: "Elapsed", value: playbackElapsedText)
 
                         if let duration = result.durationText {
                             PlaybackInfoRow(label: "Duration", value: duration)
@@ -309,6 +326,8 @@ private final class SearchViewModel: ObservableObject {
     @Published var playbackResult: PlaybackResolveResult?
     @Published var playbackErrorMessage: String?
     @Published var playerErrorMessage: String?
+    @Published var playerStatusText: String?
+    @Published var playbackElapsedText: String = "0:00"
     @Published var isResolvingPlayback: Bool = false
     @Published var isPlaybackSheetPresented: Bool = false
     @Published var isPlaying: Bool = false
@@ -316,8 +335,12 @@ private final class SearchViewModel: ObservableObject {
     private let searchService = SearchService()
     private let playbackService = PlaybackResolverService()
     private var player: AVPlayer?
+    private var testTonePlayer: AVAudioPlayer?
     private var playbackEndObserver: NSObjectProtocol?
     private var playbackFailureObserver: NSObjectProtocol?
+    private var itemStatusObservation: NSKeyValueObservation?
+    private var timeControlStatusObservation: NSKeyValueObservation?
+    private var periodicTimeObserver: Any?
 
     func search() {
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -354,6 +377,8 @@ private final class SearchViewModel: ObservableObject {
         playbackResult = nil
         playbackErrorMessage = nil
         playerErrorMessage = nil
+        playerStatusText = nil
+        playbackElapsedText = "0:00"
         isResolvingPlayback = true
         isPlaybackSheetPresented = true
         clearPlayer(deactivateSession: false)
@@ -387,10 +412,12 @@ private final class SearchViewModel: ObservableObject {
         if isPlaying {
             player.pause()
             isPlaying = false
+            playerStatusText = "Paused"
         } else {
             player.play()
             playerErrorMessage = nil
             isPlaying = true
+            playerStatusText = "Play requested"
         }
     }
 
@@ -398,12 +425,31 @@ private final class SearchViewModel: ObservableObject {
         clearPlayer(deactivateSession: true)
     }
 
+    func playTestTone() {
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+            try AVAudioSession.sharedInstance().setActive(true)
+            let url = try makeTestToneFile()
+            let audioPlayer = try AVAudioPlayer(contentsOf: url)
+            audioPlayer.volume = 1
+            audioPlayer.prepareToPlay()
+            testTonePlayer = audioPlayer
+            audioPlayer.play()
+            playerStatusText = "Local test tone playing"
+        } catch {
+            playerErrorMessage = "Test tone failed: \(error.localizedDescription)"
+        }
+    }
+
     private func startPlayback(with result: PlaybackResolveResult) {
         clearPlayer(deactivateSession: false)
         playerErrorMessage = nil
+        playerStatusText = "Preparing stream"
+        playbackElapsedText = "0:00"
 
         guard let url = URL(string: result.streamUrl) else {
             playerErrorMessage = "Invalid stream URL"
+            playerStatusText = "Invalid URL"
             return
         }
 
@@ -412,10 +458,12 @@ private final class SearchViewModel: ObservableObject {
             try AVAudioSession.sharedInstance().setActive(true)
         } catch {
             playerErrorMessage = "Audio setup failed: \(error.localizedDescription)"
+            playerStatusText = "Audio setup failed"
             return
         }
 
         let item = AVPlayerItem(url: url)
+        item.preferredForwardBufferDuration = 3
         playbackEndObserver = NotificationCenter.default.addObserver(
             forName: AVPlayerItem.didPlayToEndTimeNotification,
             object: item,
@@ -424,6 +472,7 @@ private final class SearchViewModel: ObservableObject {
             Task { @MainActor in
                 self?.isPlaying = false
                 self?.player?.seek(to: .zero)
+                self?.playerStatusText = "Ended"
             }
         }
         playbackFailureObserver = NotificationCenter.default.addObserver(
@@ -434,18 +483,26 @@ private final class SearchViewModel: ObservableObject {
             let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
             Task { @MainActor in
                 self?.playerErrorMessage = error?.localizedDescription ?? "Audio playback failed"
+                self?.playerStatusText = "Failed"
                 self?.isPlaying = false
             }
         }
 
         let player = AVPlayer(playerItem: item)
         player.automaticallyWaitsToMinimizeStalling = true
+        player.volume = 1
+        player.isMuted = false
+        observePlayer(player, item: item)
         self.player = player
         player.play()
         isPlaying = true
+        playerStatusText = "Play requested"
     }
 
     private func clearPlayer(deactivateSession: Bool) {
+        itemStatusObservation = nil
+        timeControlStatusObservation = nil
+
         if let playbackEndObserver {
             NotificationCenter.default.removeObserver(playbackEndObserver)
             self.playbackEndObserver = nil
@@ -456,13 +513,100 @@ private final class SearchViewModel: ObservableObject {
             self.playbackFailureObserver = nil
         }
 
+        if let periodicTimeObserver {
+            player?.removeTimeObserver(periodicTimeObserver)
+            self.periodicTimeObserver = nil
+        }
+
         player?.pause()
         player = nil
         isPlaying = false
+        playbackElapsedText = "0:00"
 
         if deactivateSession {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
+    }
+
+    private func observePlayer(_ player: AVPlayer, item: AVPlayerItem) {
+        itemStatusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+            Task { @MainActor in
+                switch item.status {
+                case .unknown:
+                    self?.playerStatusText = "Loading stream"
+                case .readyToPlay:
+                    self?.playerStatusText = "Stream ready"
+                case .failed:
+                    self?.playerStatusText = "Stream failed"
+                    self?.playerErrorMessage = item.error?.localizedDescription ?? "AVPlayerItem failed"
+                    self?.isPlaying = false
+                @unknown default:
+                    self?.playerStatusText = "Unknown stream status"
+                }
+            }
+        }
+
+        timeControlStatusObservation = player.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] player, _ in
+            Task { @MainActor in
+                switch player.timeControlStatus {
+                case .paused:
+                    self?.isPlaying = false
+                    self?.playerStatusText = "Paused"
+                case .waitingToPlayAtSpecifiedRate:
+                    self?.isPlaying = false
+                    let reason = player.reasonForWaitingToPlay?.rawValue ?? "buffering"
+                    self?.playerStatusText = "Waiting: \(reason)"
+                case .playing:
+                    self?.isPlaying = true
+                    self?.playerStatusText = "Playing audio"
+                @unknown default:
+                    self?.playerStatusText = "Unknown player status"
+                }
+            }
+        }
+
+        periodicTimeObserver = player.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
+            queue: .main
+        ) { [weak self] time in
+            Task { @MainActor in
+                self?.playbackElapsedText = Self.formatPlaybackTime(time.seconds)
+            }
+        }
+    }
+
+    private func makeTestToneFile() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("metrolist-test-tone.wav")
+        if FileManager.default.fileExists(atPath: url.path) {
+            return url
+        }
+
+        let sampleRate = 44_100.0
+        let duration = 1.25
+        let frameCount = AVAudioFrameCount(sampleRate * duration)
+        let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount)!
+        buffer.frameLength = frameCount
+
+        let samples = buffer.floatChannelData![0]
+        for frame in 0..<Int(frameCount) {
+            let time = Double(frame) / sampleRate
+            let envelope = min(1, min(time / 0.04, (duration - time) / 0.12))
+            samples[frame] = Float(sin(2 * Double.pi * 880 * time) * 0.25 * envelope)
+        }
+
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        try file.write(from: buffer)
+        return url
+    }
+
+    private static func formatPlaybackTime(_ seconds: Double) -> String {
+        guard seconds.isFinite && seconds >= 0 else {
+            return "0:00"
+        }
+
+        let totalSeconds = Int(seconds.rounded(.down))
+        return "\(totalSeconds / 60):\(String(format: "%02d", totalSeconds % 60))"
     }
 
     deinit {
