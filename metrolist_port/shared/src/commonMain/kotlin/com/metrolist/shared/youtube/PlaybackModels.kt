@@ -12,6 +12,8 @@ data class PlaybackResolveResult(
     val expiresInSecondsText: String?,
     val audioQuality: String?,
     val sourceClient: String,
+    val streamUserAgent: String,
+    val requiresStreamPoToken: Boolean,
 )
 
 class PlaybackResolveException(

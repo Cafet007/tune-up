@@ -13,6 +13,8 @@ internal object PlaybackParser {
         videoId: String,
         jsonText: String,
         sourceClient: String,
+        streamUserAgent: String,
+        requiresStreamPoToken: Boolean,
     ): PlaybackResolveResult {
         val response = json.decodeFromString<PlayerResponse>(jsonText)
         val status = response.playabilityStatus?.status
@@ -42,6 +44,8 @@ internal object PlaybackParser {
             expiresInSecondsText = response.streamingData?.expiresInSeconds?.takeIf { it.isNotBlank() },
             audioQuality = format.audioQuality,
             sourceClient = sourceClient,
+            streamUserAgent = streamUserAgent,
+            requiresStreamPoToken = requiresStreamPoToken,
         )
     }
 

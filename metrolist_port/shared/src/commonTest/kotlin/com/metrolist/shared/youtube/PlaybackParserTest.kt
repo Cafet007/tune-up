@@ -11,6 +11,8 @@ class PlaybackParserTest {
             videoId = "abc123",
             jsonText = directAudioFixture,
             sourceClient = "iOS",
+            streamUserAgent = "TestAgent",
+            requiresStreamPoToken = false,
         )
 
         assertEquals("abc123", result.videoId)
@@ -24,6 +26,8 @@ class PlaybackParserTest {
         assertEquals("21540", result.expiresInSecondsText)
         assertEquals("AUDIO_QUALITY_MEDIUM", result.audioQuality)
         assertEquals("iOS", result.sourceClient)
+        assertEquals("TestAgent", result.streamUserAgent)
+        assertEquals(false, result.requiresStreamPoToken)
     }
 
     @Test
@@ -33,6 +37,8 @@ class PlaybackParserTest {
                 videoId = "abc123",
                 jsonText = cipherAudioFixture,
                 sourceClient = "YouTube Music Web",
+                streamUserAgent = "",
+                requiresStreamPoToken = true,
             )
         }
 
@@ -49,6 +55,8 @@ class PlaybackParserTest {
                 videoId = "abc123",
                 jsonText = blockedFixture,
                 sourceClient = "iOS",
+                streamUserAgent = "",
+                requiresStreamPoToken = false,
             )
         }
 
