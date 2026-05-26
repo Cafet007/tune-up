@@ -37,7 +37,7 @@ class SearchParserTest {
         }
 
         assertEquals(
-            "YouTube Music is not available in this region. Turn on VPN and try again.",
+            "YouTube is not available in this region. Turn on VPN and try again.",
             error.message,
         )
     }

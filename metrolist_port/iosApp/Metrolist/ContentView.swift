@@ -47,6 +47,17 @@ struct ContentView: View {
                     .disabled(viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || viewModel.isLoading)
                 }
             }
+            .background(alignment: .topLeading) {
+                // YouTube iframe WebView. MUST be within the visible viewport (not
+                // offscreen) for WebKit to register it as an "active" media player —
+                // otherwise audio is suspended the instant the app backgrounds.
+                // We keep it at ~50×30 with very low opacity so the user can't see it
+                // but WebKit treats it as a real video element.
+                YouTubeIframePlayerView(player: viewModel.iframePlayer)
+                    .frame(width: 80, height: 60)
+                    .opacity(0.001)
+                    .allowsHitTesting(false)
+            }
             .overlay(alignment: .bottom) {
                 VStack(spacing: 8) {
                     if viewModel.isLoading && !viewModel.items.isEmpty {
@@ -352,6 +363,7 @@ private final class SearchViewModel: ObservableObject {
     @Published var isPlaying: Bool = false
     @Published var streamDebugText: String?
 
+    let iframePlayer = YouTubeIframePlayer()
     private let searchService = SearchService()
     private let playbackService = PlaybackResolverService()
     private let poTokenService = YouTubePoTokenService()
@@ -369,6 +381,8 @@ private final class SearchViewModel: ObservableObject {
     private var remoteCommandsRegistered = false
     private var nowPlayingArtworkURLString: String?
     private var streamingDataPoToken: String?
+    private var iframeBound = false
+    private var iframeTickTask: Task<Void, Never>?
 
     func search() {
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -402,7 +416,87 @@ private final class SearchViewModel: ObservableObject {
 
     private static let webRemixSignatureTimestamp: Int32 = 20543
 
+    /// Bridges YouTubeIframePlayer's @Published state into our view-model's existing
+    /// isPlaying / playerStatusText / playbackElapsedText so the rest of the UI keeps working.
+    func bindIframePlayer() {
+        guard !iframeBound else { return }
+        iframeBound = true
+        iframePlayer.onStateChange = { [weak self] state in
+            guard let self else { return }
+            switch state {
+            case .playing:
+                self.isPlaying = true
+                self.playerStatusText = "Playing audio"
+                self.playerErrorMessage = nil
+            case .paused:
+                self.isPlaying = false
+                self.playerStatusText = "Paused"
+            case .buffering:
+                self.isPlaying = false
+                self.playerStatusText = "Buffering"
+            case .ended:
+                self.isPlaying = false
+                self.playerStatusText = "Ended"
+            case .unstarted, .cued:
+                break
+            }
+            self.updateNowPlayingPlaybackState()
+        }
+        // Mirror elapsed time + duration from iframe ticks into our UI strings.
+        iframeTickTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard let self else { return }
+                self.playbackElapsedText = Self.formatPlaybackTime(self.iframePlayer.currentTime)
+                self.updateNowPlayingPlaybackState()
+            }
+        }
+    }
+
+    func playUsingIframe(item: SearchItem) {
+        bindIframePlayer()
+        selectedPlaybackItem = item
+        playbackResult = nil
+        playbackErrorMessage = nil
+        playerErrorMessage = nil
+        playerStatusText = "Loading"
+        playbackElapsedText = "0:00"
+        streamDebugText = nil
+        isResolvingPlayback = false
+        isPlaybackSheetPresented = true
+        // Audio session needs to be active before WebView starts playing.
+        _ = activateAudioSession()
+        registerRemoteCommandsIfNeeded()
+        // Build a lightweight result object so the existing UI still has metadata.
+        let synthetic = PlaybackResolveResult(
+            videoId: item.id,
+            title: item.title,
+            author: item.subtitle.isEmpty ? nil : item.subtitle,
+            durationText: item.duration,
+            streamUrl: "youtube-iframe://\(item.id)",
+            signatureCipher: nil,
+            mimeType: "youtube/iframe",
+            bitrateText: "—",
+            contentLengthText: nil,
+            expiresInSecondsText: nil,
+            audioQuality: nil,
+            sourceClient: "YouTube iframe",
+            streamUserAgent: "",
+            requiresStreamPoToken: false,
+            requiresNTransform: false
+        )
+        playbackResult = synthetic
+        updateNowPlayingMetadata(item: item, result: synthetic)
+        iframePlayer.loadVideo(videoId: item.id, autoplay: true)
+        NSLog("[MetrolistIframe] loadVideo id=\(item.id)")
+    }
+
     func resolvePlayback(for item: SearchItem) {
+        // Kept for backwards compatibility; route everything through the iframe player.
+        playUsingIframe(item: item)
+    }
+
+    func resolvePlaybackLegacy(for item: SearchItem) {
         NSLog("[MetrolistStream] resolvePlayback id=\(item.id) title=\(item.title)")
         selectedPlaybackItem = item
         playbackResult = nil
@@ -426,14 +520,24 @@ private final class SearchViewModel: ObservableObject {
             }
             self.streamingDataPoToken = tokens?.streamingDataPoToken
 
+            let sigTimestamp = Self.webRemixSignatureTimestamp
+
             self.playbackService.resolve(
                 videoId: item.id,
                 onSuccess: { [weak self] result in
-                    NSLog("[MetrolistStream] resolved client=\(result.sourceClient) mime=\(result.mimeType) bitrate=\(result.bitrateText)")
+                    NSLog("[MetrolistStream] resolved client=\(result.sourceClient) mime=\(result.mimeType) bitrate=\(result.bitrateText) cipher=\(result.signatureCipher != nil) needsN=\(result.requiresNTransform)")
                     Task { @MainActor in
-                        self?.playbackResult = result
-                        self?.isResolvingPlayback = false
-                        self?.startPlayback(with: result)
+                        guard let self else { return }
+                        do {
+                            let prepared = try await self.prepareStreamUrl(result: result)
+                            self.playbackResult = prepared
+                            self.isResolvingPlayback = false
+                            self.startPlayback(with: prepared)
+                        } catch {
+                            NSLog("[MetrolistStream] cipher pipeline failed: \(error.localizedDescription)")
+                            self.playbackErrorMessage = "Stream prep failed: \(error.localizedDescription)"
+                            self.isResolvingPlayback = false
+                        }
                     }
                 },
                 onFailure: { [weak self] message in
@@ -448,34 +552,84 @@ private final class SearchViewModel: ObservableObject {
                 },
                 visitorData: tokens?.visitorData,
                 playerRequestPoToken: tokens?.playerRequestPoToken,
-                signatureTimestamp: Self.webRemixSignatureTimestamp
+                signatureTimestamp: sigTimestamp
             )
         }
     }
 
-    func togglePlayback() {
-        guard let player else {
-            if let playbackResult {
-                startPlayback(with: playbackResult)
+    /// Run the cipher pipeline on a freshly-resolved result: deobfuscate signatureCipher
+    /// if present, n-transform the URL, and append the streaming PoToken. Returns a new
+    /// PlaybackResolveResult whose `streamUrl` is fully playable.
+    private func prepareStreamUrl(result: PlaybackResolveResult) async throws -> PlaybackResolveResult {
+        var url = result.streamUrl
+
+        if result.signatureCipher != nil || result.requiresNTransform {
+            let bundle: PlayerJsBundle
+            do {
+                bundle = try await CipherService.shared.obtainBundle()
+            } catch {
+                NSLog("[MetrolistCipher] obtain bundle failed: \(error.localizedDescription)")
+                throw error
             }
-            return
+
+            if let cipher = result.signatureCipher {
+                if bundle.canDescramble {
+                    url = try bundle.deobfuscateSignatureCipher(cipher)
+                    NSLog("[MetrolistCipher] signature deobfuscated")
+                } else {
+                    throw CipherError.sigFunctionNotFound
+                }
+            }
+
+            if result.requiresNTransform || url.contains("&n=") || url.contains("?n=") {
+                if bundle.canDescramble {
+                    url = try bundle.transformN(in: url)
+                    NSLog("[MetrolistCipher] n-transform applied")
+                } else {
+                    NSLog("[MetrolistCipher] n-transform skipped (no runner) — throttle may kick in")
+                }
+            }
         }
 
-        if isPlaying {
-            player.pause()
-            isPlaying = false
-            playerStatusText = "Paused"
-        } else {
-            player.play()
-            playerErrorMessage = nil
-            isPlaying = true
-            playerStatusText = "Play requested"
+        if result.requiresStreamPoToken, let pot = streamingDataPoToken, !url.contains("&pot=") && !url.contains("?pot=") {
+            let separator = url.contains("?") ? "&" : "?"
+            let escaped = pot.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? pot
+            url = "\(url)\(separator)pot=\(escaped)"
+            NSLog("[MetrolistCipher] appended streamingDataPoToken")
         }
-        updateNowPlayingPlaybackState()
+
+        return PlaybackResolveResult(
+            videoId: result.videoId,
+            title: result.title,
+            author: result.author,
+            durationText: result.durationText,
+            streamUrl: url,
+            signatureCipher: result.signatureCipher,
+            mimeType: result.mimeType,
+            bitrateText: result.bitrateText,
+            contentLengthText: result.contentLengthText,
+            expiresInSecondsText: result.expiresInSecondsText,
+            audioQuality: result.audioQuality,
+            sourceClient: result.sourceClient,
+            streamUserAgent: result.streamUserAgent,
+            requiresStreamPoToken: result.requiresStreamPoToken,
+            requiresNTransform: result.requiresNTransform
+        )
+    }
+
+    func togglePlayback() {
+        if iframePlayer.isPlaying {
+            iframePlayer.pause()
+        } else {
+            iframePlayer.play()
+        }
     }
 
     func stopPlayback() {
-        clearPlayer(deactivateSession: true)
+        iframePlayer.stop()
+        isPlaying = false
+        playerStatusText = "Stopped"
+        playbackElapsedText = "0:00"
         clearNowPlayingInfo()
     }
 
@@ -620,39 +774,20 @@ private final class SearchViewModel: ObservableObject {
     }
 
     private func resumeFromRemote() {
-        guard let player else {
-            if let playbackResult { startPlayback(with: playbackResult) }
-            return
-        }
-        if !isPlaying {
-            player.play()
-            isPlaying = true
-            playerErrorMessage = nil
-            playerStatusText = "Play requested"
-            updateNowPlayingPlaybackState()
-        }
+        iframePlayer.play()
     }
 
     private func pauseFromRemote() {
-        guard let player, isPlaying else { return }
-        player.pause()
-        isPlaying = false
-        playerStatusText = "Paused"
-        updateNowPlayingPlaybackState()
+        iframePlayer.pause()
     }
 
     private func seek(to seconds: Double) {
-        guard let player else { return }
-        let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
-        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            Task { @MainActor in self?.updateNowPlayingPlaybackState() }
-        }
+        iframePlayer.seek(to: max(0, seconds))
+        updateNowPlayingPlaybackState()
     }
 
     private func skip(by deltaSeconds: Double) {
-        guard let player else { return }
-        let current = player.currentTime().seconds
-        let target = (current.isFinite ? current : 0) + deltaSeconds
+        let target = iframePlayer.currentTime + deltaSeconds
         seek(to: target)
     }
 
@@ -704,9 +839,12 @@ private final class SearchViewModel: ObservableObject {
 
     private func updateNowPlayingPlaybackState() {
         guard var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
-        let elapsed = player?.currentTime().seconds ?? 0
+        let elapsed = iframePlayer.currentTime
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed.isFinite ? elapsed : 0
-        info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? 1.0 : 0.0
+        if iframePlayer.duration > 0 {
+            info[MPMediaItemPropertyPlaybackDuration] = iframePlayer.duration
+        }
+        info[MPNowPlayingInfoPropertyPlaybackRate] = iframePlayer.isPlaying ? 1.0 : 0.0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
@@ -1085,14 +1223,14 @@ private final class SearchViewModel: ObservableObject {
 
         if errorMessage.localizedCaseInsensitiveContains("VPN") ||
             errorMessage.localizedCaseInsensitiveContains("region") {
-            return "YouTube Music Unavailable"
+            return "YouTube Unavailable"
         }
 
         return "Search Failed"
     }
 
     var errorIcon: String {
-        errorTitle == "YouTube Music Unavailable" ? "network.slash" : "exclamationmark.triangle"
+        errorTitle == "YouTube Unavailable" ? "network.slash" : "exclamationmark.triangle"
     }
 }
 
@@ -1482,7 +1620,7 @@ private final class YouTubePoTokenService: NSObject, WKNavigationDelegate, WKScr
             return visitorData
         }
 
-        var request = URLRequest(url: URL(string: "https://music.youtube.com/sw.js_data")!)
+        var request = URLRequest(url: URL(string: "https://www.youtube.com/sw.js_data")!)
         request.setValue(Self.webUserAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 

@@ -11,6 +11,13 @@ internal object YouTubeMusicConfig {
     const val WEB_REMIX_CLIENT_VERSION = "1.20260213.01.00"
     const val WEB_REMIX_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+
+    // Regular YouTube (not YouTube Music) — used when the user's region blocks music.youtube.com.
+    const val ORIGIN_YOUTUBE = "https://www.youtube.com"
+    const val REFERER_YOUTUBE = "$ORIGIN_YOUTUBE/"
+    const val API_URL_YOUTUBE_WEB = "$ORIGIN_YOUTUBE/youtubei/v1/"
+    const val WEB_CLIENT_ID = "1"
+    const val WEB_CLIENT_VERSION = "2.20260213.00.00"
 }
 
 @Serializable

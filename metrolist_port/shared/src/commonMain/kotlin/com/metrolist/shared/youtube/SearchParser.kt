@@ -25,6 +25,57 @@ internal object SearchParser {
             ?: return SearchResult(query = query, items = emptyList())
         detectUnavailableMessage(root)
 
+        // Try YouTube WEB structure first; fall back to YouTube Music structure.
+        val items = parseWebStructure(root).ifEmpty { parseMusicStructure(root) }
+        return SearchResult(query = query, items = items.distinctBy { it.id })
+    }
+
+    // YouTube (www.youtube.com): twoColumnSearchResultsRenderer → primaryContents
+    //   → sectionListRenderer → contents[] → itemSectionRenderer → contents[] → videoRenderer
+    private fun parseWebStructure(root: JsonObject): List<SearchItem> =
+        root
+            .obj("contents")
+            ?.obj("twoColumnSearchResultsRenderer")
+            ?.obj("primaryContents")
+            ?.obj("sectionListRenderer")
+            ?.array("contents")
+            .orEmpty()
+            .mapNotNull { it.objectOrNull()?.obj("itemSectionRenderer") }
+            .flatMap { section ->
+                section.array("contents").orEmpty()
+                    .mapNotNull { it.objectOrNull()?.obj("videoRenderer") }
+            }
+            .mapNotNull(::parseVideoRenderer)
+
+    private fun parseVideoRenderer(renderer: JsonObject): SearchItem? {
+        val videoId = renderer.string("videoId") ?: return null
+        val title = renderer.obj("title")
+            ?.runsText()
+            ?.takeIf { it.isNotBlank() }
+            ?: return null
+        val author = renderer.obj("ownerText")?.runsText()
+            ?: renderer.obj("longBylineText")?.runsText()
+            ?: renderer.obj("shortBylineText")?.runsText().orEmpty()
+        val duration = renderer.obj("lengthText")?.let { it.string("simpleText") ?: it.runsText() }
+            ?.takeIf { looksLikeDuration(it) }
+        val thumbnail = renderer
+            .obj("thumbnail")
+            ?.array("thumbnails")
+            ?.lastObject()
+            ?.string("url")
+        return SearchItem(
+            id = videoId,
+            title = title,
+            artists = author.orEmpty(),
+            album = null,
+            duration = duration,
+            thumbnailUrl = thumbnail,
+            explicit = false,
+        )
+    }
+
+    // YouTube Music (music.youtube.com) — kept for backwards compatibility.
+    private fun parseMusicStructure(root: JsonObject): List<SearchItem> {
         val renderers = root
             .obj("contents")
             ?.obj("tabbedSearchResultsRenderer")
@@ -40,14 +91,10 @@ internal object SearchParser {
                 shelf.array("contents").orEmpty()
                     .mapNotNull { it.objectOrNull()?.obj("musicResponsiveListItemRenderer") }
             }
-
-        return SearchResult(
-            query = query,
-            items = renderers.mapNotNull(::parseSong).distinctBy { it.id },
-        )
+        return renderers.mapNotNull(::parseMusicSong)
     }
 
-    private fun parseSong(renderer: JsonObject): SearchItem? {
+    private fun parseMusicSong(renderer: JsonObject): SearchItem? {
         val videoId = renderer
             .obj("playlistItemData")
             ?.string("videoId")
@@ -81,6 +128,12 @@ internal object SearchParser {
             thumbnailUrl = renderer.thumbnailUrl(),
             explicit = renderer.isExplicit(),
         )
+    }
+
+    private fun JsonObject.runsText(): String? {
+        val runs = array("runs") ?: return string("simpleText")
+        val text = runs.mapNotNull { it.objectOrNull()?.string("text") }.joinToString(separator = "")
+        return text.takeIf { it.isNotBlank() }
     }
 
     private fun JsonObject.flexColumnText(index: Int): List<String> =
@@ -158,5 +211,5 @@ internal object SearchParser {
         this[name]?.jsonPrimitive?.booleanOrNull
 
     private const val regionUnavailableMessage =
-        "YouTube Music is not available in this region. Turn on VPN and try again."
+        "YouTube is not available in this region. Turn on VPN and try again."
 }

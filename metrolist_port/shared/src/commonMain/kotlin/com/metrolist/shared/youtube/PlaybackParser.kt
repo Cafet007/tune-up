@@ -28,16 +28,28 @@ internal object PlaybackParser {
         }
 
         val formats = response.streamingData?.adaptiveFormats.orEmpty()
-        val format = selectBestDirectAudioFormat(formats)
-            ?: throw missingDirectAudioError(formats)
+        // When we have PoToken + sig timestamp, the server accepts signatureCipher formats
+        // and we descramble them in Swift via JavaScriptCore. Otherwise we still require
+        // a direct URL.
+        val format = if (requiresStreamPoToken) {
+            selectBestAudioFormat(formats)
+        } else {
+            selectBestDirectAudioFormat(formats)
+        } ?: throw missingDirectAudioError(formats)
         val details = response.videoDetails
+        val streamUrl = format.url.orEmpty()
+        val needsNTransform = requiresStreamPoToken && streamUrl.let {
+            it.contains("&n=") || it.contains("?n=")
+        }
 
         return PlaybackResolveResult(
             videoId = details?.videoId ?: videoId,
             title = details?.title,
             author = details?.author,
             durationText = details?.lengthSeconds?.toLongOrNull()?.let(::formatDurationSeconds),
-            streamUrl = format.url.orEmpty(),
+            streamUrl = streamUrl,
+            signatureCipher = format.signatureCipher?.takeIf { it.isNotBlank() }
+                ?: format.cipher?.takeIf { it.isNotBlank() },
             mimeType = format.mimeType.orEmpty(),
             bitrateText = format.displayBitrate(),
             contentLengthText = format.contentLength?.takeIf { it.isNotBlank() },
@@ -46,12 +58,22 @@ internal object PlaybackParser {
             sourceClient = sourceClient,
             streamUserAgent = streamUserAgent,
             requiresStreamPoToken = requiresStreamPoToken,
+            requiresNTransform = needsNTransform,
         )
     }
 
     fun selectBestDirectAudioFormat(formats: List<PlayerFormat>): PlayerFormat? =
         formats
             .filter { it.isDirectAudioFormat() }
+            .maxWithOrNull(
+                compareBy<PlayerFormat> { it.mimePreferenceScore() }
+                    .thenBy { it.bitrate ?: 0 }
+                    .thenBy { it.averageBitrate ?: 0 },
+            )
+
+    fun selectBestAudioFormat(formats: List<PlayerFormat>): PlayerFormat? =
+        formats
+            .filter { it.isAudioFormat() && (!it.url.isNullOrBlank() || it.hasCipher()) }
             .maxWithOrNull(
                 compareBy<PlayerFormat> { it.mimePreferenceScore() }
                     .thenBy { it.bitrate ?: 0 }

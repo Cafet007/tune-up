@@ -108,6 +108,10 @@ internal class YouTubeMusicPlaybackClient {
                     client = client,
                     webContext = webContext?.takeIf { client.useWebPoToken },
                 )
+                if (client.useWebPoToken) {
+                    val preview = body.take(800).replace("\n", " ")
+                    onLog("WEB response preview: $preview")
+                }
                 val result = PlaybackParser.parse(
                     videoId = videoId,
                     jsonText = body,
@@ -229,14 +233,14 @@ private val playbackClients = listOf(
         deviceModel = "iPad7,6",
     ),
     PlaybackClient(
-        displayName = "YouTube Music Web",
-        clientName = "WEB_REMIX",
-        clientVersion = YouTubeMusicConfig.WEB_REMIX_CLIENT_VERSION,
-        clientId = YouTubeMusicConfig.WEB_REMIX_CLIENT_ID,
+        displayName = "YouTube Web",
+        clientName = "WEB",
+        clientVersion = YouTubeMusicConfig.WEB_CLIENT_VERSION,
+        clientId = YouTubeMusicConfig.WEB_CLIENT_ID,
         userAgent = YouTubeMusicConfig.WEB_REMIX_USER_AGENT,
-        apiBaseUrl = YouTubeMusicConfig.API_URL_YOUTUBE_MUSIC,
-        origin = YouTubeMusicConfig.ORIGIN_YOUTUBE_MUSIC,
-        referer = YouTubeMusicConfig.REFERER_YOUTUBE_MUSIC,
+        apiBaseUrl = YouTubeMusicConfig.API_URL_YOUTUBE_WEB,
+        origin = YouTubeMusicConfig.ORIGIN_YOUTUBE,
+        referer = YouTubeMusicConfig.REFERER_YOUTUBE,
         useWebPoToken = true,
     ),
 )

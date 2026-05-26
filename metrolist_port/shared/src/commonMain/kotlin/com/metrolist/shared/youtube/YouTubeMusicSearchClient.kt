@@ -71,19 +71,31 @@ internal class YouTubeMusicSearchClient {
     }
 
     suspend fun searchSongs(query: String): SearchResult {
-        val body = httpClient.post("${YouTubeMusicConfig.API_URL_YOUTUBE_MUSIC}search") {
+        val body = httpClient.post("${YouTubeMusicConfig.API_URL_YOUTUBE_WEB}search") {
             contentType(ContentType.Application.Json)
             header("Accept", "application/json")
             header("Accept-Language", "en-US,en;q=0.9")
             header("Cache-Control", "no-cache")
             header("User-Agent", YouTubeMusicConfig.WEB_REMIX_USER_AGENT)
             header("X-Goog-Api-Format-Version", "1")
-            header("X-YouTube-Client-Name", YouTubeMusicConfig.WEB_REMIX_CLIENT_ID)
-            header("X-YouTube-Client-Version", YouTubeMusicConfig.WEB_REMIX_CLIENT_VERSION)
-            header("X-Origin", YouTubeMusicConfig.ORIGIN_YOUTUBE_MUSIC)
-            header("Referer", YouTubeMusicConfig.REFERER_YOUTUBE_MUSIC)
+            header("X-YouTube-Client-Name", YouTubeMusicConfig.WEB_CLIENT_ID)
+            header("X-YouTube-Client-Version", YouTubeMusicConfig.WEB_CLIENT_VERSION)
+            header("X-Origin", YouTubeMusicConfig.ORIGIN_YOUTUBE)
+            header("Referer", YouTubeMusicConfig.REFERER_YOUTUBE)
             parameter("prettyPrint", false)
-            setBody(SearchBody(query = query))
+            // "EgIQAQ%3D%3D" filters search results to videos only.
+            setBody(
+                SearchBody(
+                    context = InnertubeContext(
+                        client = InnertubeContext.Client(
+                            clientName = "WEB",
+                            clientVersion = YouTubeMusicConfig.WEB_CLIENT_VERSION,
+                        ),
+                    ),
+                    query = query,
+                    params = "EgIQAQ%3D%3D",
+                ),
+            )
         }.bodyAsText()
 
         return SearchParser.parseSongs(query = query, jsonText = body)

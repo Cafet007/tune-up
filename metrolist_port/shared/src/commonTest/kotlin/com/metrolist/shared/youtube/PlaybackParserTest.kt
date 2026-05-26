@@ -28,17 +28,19 @@ class PlaybackParserTest {
         assertEquals("iOS", result.sourceClient)
         assertEquals("TestAgent", result.streamUserAgent)
         assertEquals(false, result.requiresStreamPoToken)
+        assertEquals(null, result.signatureCipher)
+        assertEquals(false, result.requiresNTransform)
     }
 
     @Test
-    fun reportsCipherRequirementWhenDirectUrlIsMissing() {
+    fun reportsCipherRequirementWhenPoTokenUnavailable() {
         val error = assertFailsWith<PlaybackResolveException> {
             PlaybackParser.parse(
                 videoId = "abc123",
                 jsonText = cipherAudioFixture,
                 sourceClient = "YouTube Music Web",
                 streamUserAgent = "",
-                requiresStreamPoToken = true,
+                requiresStreamPoToken = false,
             )
         }
 
@@ -46,6 +48,25 @@ class PlaybackParserTest {
             "Audio stream needs cipher/n-transform handling before playback. This is the next porting step.",
             error.message,
         )
+    }
+
+    @Test
+    fun surfacesSignatureCipherWhenPoTokenAvailable() {
+        val result = PlaybackParser.parse(
+            videoId = "abc123",
+            jsonText = cipherAudioFixture,
+            sourceClient = "YouTube Music Web",
+            streamUserAgent = "WebAgent",
+            requiresStreamPoToken = true,
+        )
+
+        assertEquals(
+            "s=encrypted&url=https%3A%2F%2Fexample.test%2Faudio.webm",
+            result.signatureCipher,
+        )
+        assertEquals("", result.streamUrl)
+        assertEquals(true, result.requiresStreamPoToken)
+        assertEquals(false, result.requiresNTransform)
     }
 
     @Test
