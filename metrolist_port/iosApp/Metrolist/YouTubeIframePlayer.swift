@@ -150,7 +150,7 @@ final class YouTubeIframePlayer: NSObject, ObservableObject, WKNavigationDelegat
           height: '100%', width: '100%',
           playerVars: { autoplay: 1, controls: 1, modestbranding: 1, playsinline: 1, rel: 0, fs: 0, disablekb: 1, iv_load_policy: 3, enablejsapi: 1, origin: 'https://www.youtube-nocookie.com' },
           events: {
-            'onReady': function() { post({ type: 'ready' }); startTicks(); },
+            'onReady': function() { post({ type: 'ready' }); startTicks(); registerMediaSession(); },
             'onStateChange': function(e) {
               post({
                 type: 'state',
@@ -158,10 +158,27 @@ final class YouTubeIframePlayer: NSObject, ObservableObject, WKNavigationDelegat
                 time: player.getCurrentTime ? player.getCurrentTime() : 0,
                 duration: player.getDuration ? player.getDuration() : 0
               });
+              updateMediaSessionState(e.data);
             },
             'onError': function(e) { post({ type: 'error', code: e.data }); }
           }
         });
+      }
+      function registerMediaSession() {
+        if (!('mediaSession' in navigator)) return;
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: 'Metrolist',
+          artist: 'YouTube',
+        });
+        try { navigator.mediaSession.setActionHandler('play', function() { if (player) player.playVideo(); }); } catch (e) {}
+        try { navigator.mediaSession.setActionHandler('pause', function() { if (player) player.pauseVideo(); }); } catch (e) {}
+        try { navigator.mediaSession.setActionHandler('seekto', function(d) { if (player && d.seekTime != null) player.seekTo(d.seekTime, true); }); } catch (e) {}
+      }
+      function updateMediaSessionState(ytState) {
+        if (!('mediaSession' in navigator)) return;
+        // YT 1 = playing, 2 = paused, 3 = buffering
+        if (ytState === 1) navigator.mediaSession.playbackState = 'playing';
+        else if (ytState === 2) navigator.mediaSession.playbackState = 'paused';
       }
       function loadVideo(id, autoplay) {
         if (!player) return;
