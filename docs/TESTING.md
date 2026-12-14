@@ -69,6 +69,54 @@ watch the position keep advancing.
 
 With a free Apple ID the installed app expires after 7 days; reinstall to renew.
 
+## CarPlay
+
+TuneUp is a CarPlay audio app (`CarPlaySceneDelegate.swift`): a tab bar with
+**Library** (Liked Songs, Recently Played, Downloads) and **Up Next**, and the
+system Now Playing screen with shuffle and repeat buttons. Tapping a song plays
+it with the rest of that list queued. The phone and the car share one
+`SearchViewModel` (`SearchViewModel.shared`), so either side can drive playback.
+
+### Simulator
+
+The CarPlay entitlement (`TuneUp/TuneUp.entitlements`,
+`com.apple.developer.carplay-audio`) is only applied to simulator builds, through
+the build setting `CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]` in the Debug
+configuration. The simulator does not check that Apple granted it.
+
+1. Build and install for a simulator as above, then launch TuneUp once.
+2. In the simulator window: **I/O → External Displays → CarPlay**. A CarPlay
+   window opens; TuneUp appears on its home screen.
+3. Open TuneUp in the CarPlay window. Check:
+   - Library shows song counts; each row opens its list with artwork; a
+     downloaded song shows a download badge.
+   - Tapping a song starts it and opens Now Playing; the rest of the list is in
+     Up Next (Up Next tab, or the Up Next button on Now Playing).
+   - Shuffle and repeat buttons on Now Playing change the phone's queue / repeat mode.
+   - Liking, downloading or playing a song on the phone updates the CarPlay lists.
+4. Logs: `[TuneUpCarPlay] connected`, `templates ready …`, `disconnected`
+   (`xcrun simctl spawn $SIM log stream --predicate 'eventMessage CONTAINS "TuneUpCarPlay"'`).
+
+Screenshots of the CarPlay screen: `xcrun simctl io $SIM screenshot --display=<id> car.png`
+(`xcrun simctl io $SIM enumerate` lists the display ids once the CarPlay window is open).
+
+### Real car (needs Apple approval)
+
+Device builds are signed **without** the CarPlay entitlement, because a personal
+team cannot sign an entitlement Apple hasn't granted (signing would fail). So on
+a real iPhone TuneUp does not appear in CarPlay until:
+
+1. Request the CarPlay audio entitlement at
+   <https://developer.apple.com/contact/carplay/> (needs a paid Apple Developer
+   Program membership; Apple reviews each request).
+2. Once granted, the CarPlay Audio capability is enabled for the App ID
+   (`com.sergelen.TuneUp`). Regenerate the provisioning profile (Xcode does this
+   with automatic signing, or `-allowProvisioningUpdates`).
+3. Apply the entitlements file to device builds too: in the TuneUp target, set
+   `CODE_SIGN_ENTITLEMENTS = TuneUp/TuneUp.entitlements` (unconditional) for Debug
+   and Release.
+4. Build, install, connect the phone to the car (USB or wireless CarPlay).
+
 ## Manual checklist
 
 - [ ] Search and play a song; the Now Playing format shows `application/x-mpegURL`
@@ -78,3 +126,4 @@ With a free Apple ID the installed app expires after 7 days; reinstall to renew.
 - [ ] Download a song; with Airplane Mode on, it plays from Library → Downloads
 - [ ] Kill and relaunch the app; the last song and position are restored
 - [ ] Mobile data (Wi-Fi off) streaming works
+- [ ] CarPlay simulator: Library lists, tap to play, Now Playing shuffle / repeat, Up Next

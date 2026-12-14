@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 import WebKit
 
 struct ContentView: View {
-    @StateObject private var viewModel = SearchViewModel()
+    /// Owned by the app (`SearchViewModel.shared`) so CarPlay drives the same player.
+    @ObservedObject var viewModel: SearchViewModel
     @State private var selectedTab: Tab = .search
 
     enum Tab: Hashable {
@@ -2495,5 +2496,5 @@ private struct PoTokenError: LocalizedError {
 }
 
 #Preview {
-    ContentView()
+    ContentView(viewModel: .shared)
 }
