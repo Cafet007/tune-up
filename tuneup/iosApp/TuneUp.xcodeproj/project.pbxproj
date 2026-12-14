@@ -17,6 +17,7 @@
 		11A11111222B333344445005 /* YouTubeIframePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11A11111222B333344444005 /* YouTubeIframePlayer.swift */; };
 		7A1B2C3D4E5F60718293A402 /* PlaylistStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1B2C3D4E5F60718293A401 /* PlaylistStore.swift */; };
 		7A1B2C3D4E5F60718293A404 /* PlaylistViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1B2C3D4E5F60718293A403 /* PlaylistViews.swift */; };
+		CA4B1A70C0DE000000000002 /* CarPlaySceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA4B1A70C0DE000000000001 /* CarPlaySceneDelegate.swift */; };
 		11A11111222B333344445095 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 11A11111222B333344444095 /* Assets.xcassets */; };
 		11A11111222B3333444C0003 /* TuneUpUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11A11111222B3333444C0001 /* TuneUpUITests.swift */; };
 /* End PBXBuildFile section */
@@ -33,6 +34,8 @@
 		11A11111222B333344444005 /* YouTubeIframePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YouTubeIframePlayer.swift; sourceTree = "<group>"; };
 		7A1B2C3D4E5F60718293A401 /* PlaylistStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistStore.swift; sourceTree = "<group>"; };
 		7A1B2C3D4E5F60718293A403 /* PlaylistViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistViews.swift; sourceTree = "<group>"; };
+		CA4B1A70C0DE000000000001 /* CarPlaySceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlaySceneDelegate.swift; sourceTree = "<group>"; };
+		CA4B1A70C0DE000000000003 /* TuneUp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TuneUp.entitlements; sourceTree = "<group>"; };
 		11A11111222B333344444095 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		11A11111222B3333444C0001 /* TuneUpUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TuneUpUITests.swift; sourceTree = "<group>"; };
 		11A11111222B3333444C0002 /* TuneUpUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TuneUpUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -78,7 +81,9 @@
 				11A11111222B333344444005 /* YouTubeIframePlayer.swift */,
 				7A1B2C3D4E5F60718293A401 /* PlaylistStore.swift */,
 				7A1B2C3D4E5F60718293A403 /* PlaylistViews.swift */,
+				CA4B1A70C0DE000000000001 /* CarPlaySceneDelegate.swift */,
 				11A11111222B333344444095 /* Assets.xcassets */,
+				CA4B1A70C0DE000000000003 /* TuneUp.entitlements */,
 			);
 			path = TuneUp;
 			sourceTree = "<group>";
@@ -250,6 +255,7 @@
 				11A11111222B333344445005 /* YouTubeIframePlayer.swift in Sources */,
 				7A1B2C3D4E5F60718293A402 /* PlaylistStore.swift in Sources */,
 				7A1B2C3D4E5F60718293A404 /* PlaylistViews.swift in Sources */,
+				CA4B1A70C0DE000000000002 /* CarPlaySceneDelegate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -386,6 +392,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = TuneUp/TuneUp.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = BVMAV5DSNM;

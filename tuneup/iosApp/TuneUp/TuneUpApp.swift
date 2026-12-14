@@ -20,9 +20,15 @@ struct TuneUpApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            ContentView(viewModel: .shared)
         }
     }
+}
+
+extension SearchViewModel {
+    /// The one player for the app: the phone UI and the CarPlay scene
+    /// (`CarPlaySceneDelegate`) both use it. Created on first use by either scene.
+    static let shared = SearchViewModel()
 }
 
 /// Plays a silent ~1 s WAV on infinite loop to keep the AVAudioSession alive.

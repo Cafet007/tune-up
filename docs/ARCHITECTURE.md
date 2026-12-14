@@ -24,7 +24,8 @@ Swift calls it through callback-style services (`SearchService`,
 
 | File | Role |
 | --- | --- |
-| `TuneUpApp.swift` | App entry; activates the playback audio session |
+| `TuneUpApp.swift` | App entry; activates the playback audio session; owns `SearchViewModel.shared` |
+| `CarPlaySceneDelegate.swift` | CarPlay scene: Library / Up Next tabs, Now Playing shuffle and repeat, list artwork |
 | `ContentView.swift` | Tab layout, search screen, and `SearchViewModel`: playback, queue, session restore, Now Playing info, remote commands |
 | `NowPlayingView.swift` | Mini player bar, Now Playing screen, shared long-press song menu |
 | `LibraryViews.swift` | Library tab (Liked / Recent / Downloads) and Settings tab |
@@ -61,6 +62,7 @@ All under the app's `Application Support` directory:
 | UI | SwiftUI |
 | Audio playback | AVPlayer + AVAudioSession (`.playback`, long-form audio) |
 | Lock screen / Control Center | MPNowPlayingInfoCenter + MPRemoteCommandCenter |
+| CarPlay | CarPlay framework templates (`CPTabBarTemplate`, `CPListTemplate`, `CPNowPlayingTemplate`) |
 | Networking (shared) | Ktor with the Darwin engine |
 | JSON | kotlinx.serialization |
 | Persistence | JSON files + UserDefaults (simple enough for now) |
