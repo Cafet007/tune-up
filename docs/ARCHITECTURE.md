@@ -14,9 +14,11 @@ Built as the `Shared` iOS framework. Package `com.tuneup.shared.youtube`.
 | `PlaybackResolver.kt` | Player requests per client, visitor-data fetch, HLS / download / legacy resolve paths |
 | `PlaybackParser.kt`, `PlaybackModels.kt` | Pick an HLS manifest or the best direct audio format |
 | `YouTubeMusicConfig.kt` | Endpoints, client versions, InnerTube context model |
+| `PlaylistLinkParser.kt`, `PlaylistModels.kt` | Pull a list id out of any YouTube playlist link; Mix detection and seed video |
+| `PlaylistParser.kt`, `YouTubePlaylistClient.kt` | Fetch playlists (`PlaylistService`): Mixes (`RD…`) via `next`, others via `browse VL<id>` + continuations |
 
 Swift calls it through callback-style services (`SearchService`,
-`PlaybackResolverService`) so no Kotlin coroutine interop is needed.
+`PlaybackResolverService`, `PlaylistService`) so no Kotlin coroutine interop is needed.
 
 ## iOS app (`tuneup/iosApp/TuneUp`)
 
@@ -27,6 +29,8 @@ Swift calls it through callback-style services (`SearchService`,
 | `NowPlayingView.swift` | Mini player bar, Now Playing screen, shared long-press song menu |
 | `LibraryViews.swift` | Library tab (Liked / Recent / Downloads) and Settings tab |
 | `LibraryStore.swift` | Liked songs, history, saved session (JSON), `AppSettings` |
+| `PlaylistStore.swift` | Local playlists (JSON), YouTube import / refresh via `PlaylistService` |
+| `PlaylistViews.swift` | Library → Playlists, playlist detail, Import from YouTube sheet, Add to Playlist menu |
 | `DownloadManager.swift` | Offline downloads: resolve, chunked fetch, storage, download button and list |
 | `YouTubeIframePlayer.swift` | Hidden WKWebView player, last-resort fallback (foreground only) |
 | `CipherService.swift` | Experimental signature / n-transform code, not on the active path |
@@ -46,7 +50,7 @@ Details and failure modes are in [PLAYBACK.md](PLAYBACK.md).
 
 All under the app's `Application Support` directory:
 
-- `Library/liked.json`, `Library/recent.json`, `Library/session.json`
+- `Library/liked.json`, `Library/recent.json`, `Library/session.json`, `Library/playlists.json`
 - `Downloads/<videoId>.m4a`, `Downloads/<videoId>.jpg`, `Downloads/index.json` (excluded from iCloud backup)
 - Settings in `UserDefaults` (`streamQuality`)
 

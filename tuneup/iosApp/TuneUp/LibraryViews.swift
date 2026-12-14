@@ -5,11 +5,13 @@ struct LibraryView: View {
     @ObservedObject var viewModel: SearchViewModel
     @ObservedObject private var library = LibraryStore.shared
     @ObservedObject private var downloads = DownloadManager.shared
+    @ObservedObject private var playlists = PlaylistStore.shared
     @State private var section: Section = .liked
     @State private var confirmClearHistory = false
 
     enum Section: String, CaseIterable, Identifiable {
         case liked = "Liked"
+        case playlists = "Playlists"
         case recent = "Recent"
         case downloads = "Downloads"
         var id: String { rawValue }
@@ -33,6 +35,8 @@ struct LibraryView: View {
                         onDelete: { item in library.toggleLike(item) },
                         deleteLabel: "Unlike"
                     )
+                case .playlists:
+                    PlaylistsListView(viewModel: viewModel)
                 case .recent:
                     songList(
                         library.recent.map(\.searchItem),
@@ -67,12 +71,16 @@ struct LibraryView: View {
             .confirmationDialog("Clear listening history?", isPresented: $confirmClearHistory, titleVisibility: .visible) {
                 Button("Clear History", role: .destructive) { library.clearHistory() }
             }
+            .onChange(of: playlists.revealRequest) { _, id in
+                if id != nil { section = .playlists }
+            }
         }
     }
 
     private var currentItems: [SearchItem] {
         switch section {
         case .liked: return library.liked.map(\.searchItem)
+        case .playlists: return []
         case .recent: return library.recent.map(\.searchItem)
         case .downloads: return downloads.songs.map(\.searchItem)
         }

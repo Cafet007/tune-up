@@ -8,7 +8,8 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
   ./gradlew :shared:iosSimulatorArm64Test
 ```
 
-Covers the search and playback parsers, including HLS manifest selection.
+Covers the search, playback and playlist parsers (including HLS manifest selection,
+playlist link shapes, Mix vs `browse` fetching and continuation paging).
 
 ## Simulator
 
@@ -35,6 +36,8 @@ without tapping. Pass them with the `SIMCTL_CHILD_` prefix:
 | `TUNEUP_TEST_RESUME=1` | Press play on a restored session |
 | `TUNEUP_OPEN_TAB=library\|settings` | Open a tab |
 | `TUNEUP_OPEN_PLAYER=1` | Open Now Playing |
+| `TUNEUP_IMPORT_PLAYLIST=<link>` | Import a YouTube playlist and open it in Library → Playlists |
+| `TUNEUP_PLAYLIST_PLAY_INDEX=<n>` | With the above: play the playlist's n-th song (rest queued) |
 
 Example:
 

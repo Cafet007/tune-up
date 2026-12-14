@@ -85,6 +85,7 @@ struct NowPlayingView: View {
     @ObservedObject private var downloads = DownloadManager.shared
     @Environment(\.dismiss) private var dismiss
     @State private var isQueuePresented = false
+    @State private var isCreatingPlaylist = false
 
     var body: some View {
         ZStack {
@@ -122,6 +123,7 @@ struct NowPlayingView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+        .newPlaylistAlert(isPresented: $isCreatingPlaylist, adding: viewModel.selectedPlaybackItem)
     }
 
     // MARK: Backdrop
@@ -205,6 +207,7 @@ struct NowPlayingView: View {
                 Label("Like", systemImage: "heart")
             }
         }
+        AddToPlaylistMenu(item: item) { isCreatingPlaylist = true }
         if downloads.isDownloaded(item.id) {
             Button(role: .destructive) {
                 downloads.delete(item.id)
@@ -604,6 +607,7 @@ private struct SongContextMenu: ViewModifier {
     let viewModel: SearchViewModel
     @ObservedObject private var library = LibraryStore.shared
     @ObservedObject private var downloads = DownloadManager.shared
+    @State private var isCreatingPlaylist = false
 
     func body(content: Content) -> some View {
         content.contextMenu {
@@ -627,6 +631,7 @@ private struct SongContextMenu: ViewModifier {
                     Label("Like", systemImage: "heart")
                 }
             }
+            AddToPlaylistMenu(item: item) { isCreatingPlaylist = true }
             if downloads.isDownloaded(item.id) {
                 Button(role: .destructive) {
                     downloads.delete(item.id)
@@ -641,5 +646,6 @@ private struct SongContextMenu: ViewModifier {
                 }
             }
         }
+        .newPlaylistAlert(isPresented: $isCreatingPlaylist, adding: item)
     }
 }

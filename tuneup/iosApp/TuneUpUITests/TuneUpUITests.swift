@@ -196,3 +196,141 @@ final class TuneUpUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Space Used"].exists)
     }
 }
+
+// MARK: - Playlists
+
+final class TuneUpPlaylistUITests: XCTestCase {
+    private var app: XCUIApplication!
+    private let mixLink = "https://youtube.com/playlist?list=RD5dPwBWvmcbQ&playnext=1&si=vHocizzTb8exBKmF"
+
+    override func setUp() {
+        continueAfterFailure = false
+        // No URL on the clipboard, so the import sheet doesn't trigger the system paste prompt.
+        UIPasteboard.general.string = "tuneup-ui-test"
+        app = XCUIApplication()
+        app.launch()
+    }
+
+    private func openPlaylists() {
+        app.buttons["Library"].firstMatch.tap()
+        let segment = app.buttons["Playlists"]
+        XCTAssertTrue(segment.waitForExistence(timeout: 5), "missing Playlists segment")
+        segment.tap()
+    }
+
+    private func addPlaylistMenu(_ item: String) {
+        let add = app.buttons["Add Playlist"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5), "missing + menu")
+        add.tap()
+        let entry = app.buttons[item]
+        XCTAssertTrue(entry.waitForExistence(timeout: 3), "missing \(item) in + menu")
+        entry.tap()
+    }
+
+    /// Keeps a screenshot in the result bundle (for reviewing the UI).
+    private func snapshot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func deleteOpenPlaylist() {
+        app.buttons["Playlist Options"].tap()
+        app.buttons["Delete Playlist"].firstMatch.tap()
+        let confirm = app.buttons.matching(identifier: "Delete Playlist").element(boundBy: 0)
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
+        confirm.tap()
+    }
+
+    func testCreatePlaylistAndAddSong() {
+        let name = "UITest \(Int(Date().timeIntervalSince1970) % 100_000)"
+
+        openPlaylists()
+        addPlaylistMenu("New Playlist")
+        let field = app.alerts.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "name alert didn't appear")
+        field.typeText(name)
+        app.alerts.buttons["Create"].tap()
+
+        // The new, empty playlist opens.
+        let title = app.staticTexts["playlistTitle"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5), "new playlist didn't open")
+        XCTAssertEqual(title.label, name)
+        XCTAssertFalse(app.buttons["playlistPlay"].isEnabled, "Play should be disabled for an empty playlist")
+
+        // Long-press a search result → Add to Playlist → the new playlist.
+        app.buttons["Search"].firstMatch.tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        search.typeText("daft punk one more time\n")
+        let firstRow = app.cells.firstMatch
+        XCTAssertTrue(firstRow.waitForExistence(timeout: 25), "no search results")
+        firstRow.press(forDuration: 1.2)
+        let addTo = app.buttons["Add to Playlist"]
+        XCTAssertTrue(addTo.waitForExistence(timeout: 5), "no Add to Playlist in the song menu")
+        snapshot("song-menu")
+        addTo.tap()
+        let target = app.buttons[name]
+        XCTAssertTrue(target.waitForExistence(timeout: 5), "playlist missing from the submenu")
+        snapshot("add-to-playlist-submenu")
+        target.tap()
+
+        // Back in the Library the playlist (still open) shows the song.
+        app.buttons["Library"].firstMatch.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        let songs = app.collectionViews["playlistSongs"].cells
+        waitUntil(timeout: 5, "song wasn't added") { songs.count >= 2 } // header row + song
+        XCTAssertTrue(app.buttons["playlistPlay"].isEnabled)
+        snapshot("playlist-with-song")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.staticTexts[name].waitForExistence(timeout: 5), "playlist missing from the list")
+        snapshot("playlists-list")
+        app.staticTexts[name].tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+
+        deleteOpenPlaylist()
+        XCTAssertFalse(app.staticTexts[name].waitForExistence(timeout: 2), "playlist wasn't deleted")
+    }
+
+    /// Network: imports the YouTube Mix link, then taps a song and checks it plays.
+    func testImportYouTubeMixAndPlaySong() {
+        openPlaylists()
+        addPlaylistMenu("Import from YouTube…")
+        let field = app.textFields["playlistLinkField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "import sheet didn't appear")
+        field.tap()
+        field.typeText(mixLink)
+        snapshot("import-sheet")
+        app.buttons["importPlaylistButton"].tap()
+
+        let title = app.staticTexts["playlistTitle"]
+        XCTAssertTrue(title.waitForExistence(timeout: 30), "imported playlist didn't open")
+        XCTAssertTrue(title.label.hasPrefix("Mix - "), "unexpected title \(title.label)")
+        let songs = app.collectionViews["playlistSongs"].cells
+        // The list is lazy: only on-screen rows exist (header + a few songs).
+        waitUntil(timeout: 5, "no songs imported") { songs.count >= 3 }
+        XCTAssertTrue(app.staticTexts["25 songs"].exists || app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '25 songs'")).count > 0,
+                      "expected the mix's 25 songs")
+
+        // Tap the second song: it plays with the playlist queued.
+        let row = songs.element(boundBy: 2)
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
+        let mini = app.buttons["miniPlayer"]
+        XCTAssertTrue(mini.waitForExistence(timeout: 10), "mini player didn't appear")
+        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 40), "playback never started")
+        XCTAssertTrue(app.buttons["Next"].isEnabled, "rest of the playlist wasn't queued")
+        snapshot("imported-mix-playing")
+
+        deleteOpenPlaylist()
+    }
+
+    private func waitUntil(timeout: TimeInterval, _ message: String, _ condition: () -> Bool) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            if Date() > deadline { XCTFail(message); return }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+    }
+}

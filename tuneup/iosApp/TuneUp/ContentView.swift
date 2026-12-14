@@ -56,6 +56,8 @@ struct ContentView: View {
     /// - TUNEUP_AUTOPLAY_QUERY=<query>: search and play the first result (queueing the rest).
     /// - TUNEUP_AUTODOWNLOAD=1: download the first result first, then play it offline.
     /// - TUNEUP_OPEN_TAB=library|settings, TUNEUP_OPEN_PLAYER=1: navigate for screenshots.
+    /// - TUNEUP_IMPORT_PLAYLIST=<link>: import a YouTube playlist and open it in the Library;
+    ///   with TUNEUP_PLAYLIST_PLAY_INDEX=<n>, play its n-th song (rest of the playlist queued).
     @MainActor
     private func runDebugLaunchHooks() async {
         let env = ProcessInfo.processInfo.environment
@@ -63,6 +65,19 @@ struct ContentView: View {
         case "library": selectedTab = .library
         case "settings": selectedTab = .settings
         default: break
+        }
+        if let link = env["TUNEUP_IMPORT_PLAYLIST"], !link.isEmpty {
+            selectedTab = .library
+            do {
+                let playlist = PlaylistStore.shared.importPlaylist(try await PlaylistImporter.fetch(link))
+                NSLog("[TuneUpPlaylist] imported \"\(playlist.name)\" with \(playlist.songs.count) songs")
+                PlaylistStore.shared.revealRequest = playlist.id
+                if let index = env["TUNEUP_PLAYLIST_PLAY_INDEX"].flatMap(Int.init), playlist.items.indices.contains(index) {
+                    viewModel.play(playlist.items[index], from: playlist.items)
+                }
+            } catch {
+                NSLog("[TuneUpPlaylist] import failed: \(error.localizedDescription)")
+            }
         }
         if let query = env["TUNEUP_AUTOPLAY_QUERY"], !query.isEmpty {
             viewModel.query = query
