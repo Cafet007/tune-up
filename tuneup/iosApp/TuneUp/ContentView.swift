@@ -403,11 +403,10 @@ final class SearchViewModel: ObservableObject {
 
     /// Called when the current song finishes on its own (not when the user taps Next).
     private func handleTrackEnded() {
+        // Checked before repeat-one, so "End of Song" pauses instead of replaying.
         if stopsAtEndOfSong {
-            cancelSleepTimer()
             seek(to: 0)
-            pauseFromRemote()
-            playerStatusText = "Sleep timer"
+            sleepTimerFired()
             return
         }
         if repeatMode == .one {
@@ -460,10 +459,19 @@ final class SearchViewModel: ObservableObject {
         sleepTimerTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(end.timeIntervalSinceNow))
             guard !Task.isCancelled, let self else { return }
-            self.pauseFromRemote()
-            self.playerStatusText = "Sleep timer"
-            self.sleepTimerEnd = nil
+            self.sleepTimerFired()
         }
+    }
+
+    private func sleepTimerFired() {
+        cancelSleepTimer()
+        // A song still resolving would start playing after the pause; drop it (Play reloads it).
+        if isResolvingPlayback {
+            playbackStartGeneration += 1
+            isResolvingPlayback = false
+        }
+        pauseFromRemote()
+        playerStatusText = "Sleep timer"
     }
 
     func cancelSleepTimer() {
@@ -1018,6 +1026,7 @@ final class SearchViewModel: ObservableObject {
         playbackResult = nil
         pendingResumeSeconds = nil
         isPlaybackSheetPresented = false
+        cancelSleepTimer()
         LibraryStore.shared.saveSession(queue: [], index: 0, position: 0)
         playerStatusText = "Stopped"
         playbackElapsedText = "0:00"

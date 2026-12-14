@@ -157,6 +157,29 @@ final class TuneUpUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Sleep timer"].waitForExistence(timeout: 3))
     }
 
+    func testSleepTimerEndOfSongPausesWithRepeatOne() {
+        launchPlaying()
+        let song = title
+        for label in ["Repeat off", "Repeat all"] { app.buttons[label].tap() }
+        XCTAssertTrue(app.buttons["Repeat one"].waitForExistence(timeout: 3))
+        app.buttons["Sleep timer"].tap()
+        app.buttons["End of Song"].tap()
+        XCTAssertTrue(app.buttons["Sleep timer on"].waitForExistence(timeout: 3))
+        app.sliders["scrubber"].adjust(toNormalizedSliderPosition: 0.98)
+        // "Play" also shows while buffering after the scrub, so wait for the rewind too:
+        // paused at the start of the same song (repeat-one didn't replay it), timer cleared.
+        waitUntil(timeout: 30, "End of Song didn't pause at the start") {
+            playPause.label == "Play" && elapsed < 2
+        }
+        XCTAssertEqual(title, song)
+        let timerOff = app.buttons.matching(NSPredicate(format: "label == 'Sleep timer'")).firstMatch
+        XCTAssertTrue(timerOff.waitForExistence(timeout: 3), "End of Song timer still on after firing")
+        let stoppedAt = elapsed
+        pause(3)
+        XCTAssertEqual(elapsed, stoppedAt, accuracy: 1, "song kept playing after the sleep timer")
+        XCTAssertEqual(playPause.label, "Play")
+    }
+
     func testMoreMenuLikeLabelUpdates() {
         launchPlaying()
         app.buttons["More"].tap()
