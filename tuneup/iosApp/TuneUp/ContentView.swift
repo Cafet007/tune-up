@@ -632,6 +632,12 @@ final class SearchViewModel: ObservableObject {
                 self.isPlaying = true
                 self.playerStatusText = "Playing audio"
                 self.playerErrorMessage = nil
+                // Restored position: AVPlayer applies it at .readyToPlay; the iframe can only
+                // seek once its video is playing.
+                if let resume = self.pendingResumeSeconds, self.isIframeActive {
+                    self.pendingResumeSeconds = nil
+                    self.seek(to: resume)
+                }
             case .paused:
                 self.isPlaying = false
                 self.playerStatusText = "Paused"
@@ -653,7 +659,8 @@ final class SearchViewModel: ObservableObject {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 guard let self else { return }
                 guard self.isIframeActive else { continue }
-                if Date() >= self.ignoreIframeTicksUntil {
+                // Until a restored position is applied, keep showing (and saving) it, not 0.
+                if Date() >= self.ignoreIframeTicksUntil, self.pendingResumeSeconds == nil {
                     self.elapsedSeconds = self.iframePlayer.currentTime
                 }
                 if self.iframePlayer.duration > 0 { self.durationSeconds = self.iframePlayer.duration }
@@ -771,6 +778,13 @@ final class SearchViewModel: ObservableObject {
         streamDebugText = nil
         isResolvingPlayback = true
         let generation = playbackStartGeneration
+        #if DEBUG
+        // Test hook: skip HLS so the iframe fallback can be exercised.
+        if ProcessInfo.processInfo.environment["TUNEUP_FORCE_IFRAME"] == "1" {
+            playUsingIframe(item: item)
+            return
+        }
+        #endif
 
         playbackService.resolveHls(
             videoId: item.id,

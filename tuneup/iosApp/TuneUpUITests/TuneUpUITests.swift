@@ -256,6 +256,26 @@ final class TuneUpUITests: XCTestCase {
                       "Library Shuffle played shuffled without turning shuffle mode on")
     }
 
+    func testIframeFallbackResumesRestoredPosition() {
+        // Session 1 (AVPlayer): seek to mid-song and let the session save the position.
+        launchPlaying()
+        app.sliders["scrubber"].adjust(toNormalizedSliderPosition: 0.5)
+        pause(1.5)
+        let saved = elapsed
+        XCTAssertGreaterThan(saved, 30)
+        pause(6.5) // the session is saved at most every 5 s
+        app.terminate()
+
+        // Session 2: the restored song plays through the iframe fallback.
+        app.launchEnvironment = ["TUNEUP_FORCE_IFRAME": "1", "TUNEUP_TEST_RESUME": "1", "TUNEUP_OPEN_PLAYER": "1"]
+        app.launch()
+        XCTAssertTrue(playPause.waitForExistence(timeout: 20))
+        waitUntil(timeout: 40, "iframe playback never started") { playPause.label == "Pause" }
+        pause(3)
+        XCTAssertGreaterThanOrEqual(elapsed, saved - 2, "iframe playback didn't resume at the restored position")
+        XCTAssertLessThan(elapsed, saved + 20)
+    }
+
     func testLibraryAndSettingsTabs() {
         app.launch()
         app.buttons["Library"].firstMatch.tap()

@@ -35,6 +35,7 @@ without tapping. Pass them with the `SIMCTL_CHILD_` prefix:
 | `TUNEUP_TEST_RESUME=1` | Press play on a restored session |
 | `TUNEUP_OPEN_TAB=library\|settings` | Open a tab |
 | `TUNEUP_OPEN_PLAYER=1` | Open Now Playing |
+| `TUNEUP_FORCE_IFRAME=1` | Skip HLS and play through the iframe fallback |
 
 Example:
 
