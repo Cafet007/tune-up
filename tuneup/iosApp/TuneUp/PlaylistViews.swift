@@ -22,7 +22,9 @@ struct PlaylistsListView: View {
                 } actions: {
                     Button("New Playlist") { isCreating = true }
                         .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("emptyNewPlaylist")
                     Button("Import from YouTube…") { isImporting = true }
+                        .accessibilityIdentifier("emptyImportPlaylist")
                 }
             } else {
                 List {

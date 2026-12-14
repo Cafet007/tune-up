@@ -222,7 +222,10 @@ final class TuneUpPlaylistUITests: XCTestCase {
         let add = app.buttons["Add Playlist"]
         XCTAssertTrue(add.waitForExistence(timeout: 5), "missing + menu")
         add.tap()
-        let entry = app.buttons[item]
+        // An empty Playlists screen has its own buttons with the same titles; skip those.
+        let entry = app.buttons.matching(
+            NSPredicate(format: "label == %@ AND NOT (identifier BEGINSWITH 'empty')", item)
+        ).firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 3), "missing \(item) in + menu")
         entry.tap()
     }
