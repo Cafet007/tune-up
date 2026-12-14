@@ -171,15 +171,41 @@ final class TuneUpUITests: XCTestCase {
         // are buttons; headers and the Now Playing row are not.
         let list = app.collectionViews["queueList"]
         let songs = list.buttons
-        waitUntil(timeout: 5, "queue is empty") { songs.count >= 2 }
-        let before = songs.count
-        let removed = songs.element(boundBy: 0).label
+        waitUntil(timeout: 5, "queue too short") { songs.count >= 3 }
+        // The list is lazy: a removed row is replaced by one scrolling into view, so the
+        // rendered row count doesn't change. Check that the rows below moved up instead.
+        let second = songs.element(boundBy: 1).label
+        let third = songs.element(boundBy: 2).label
         songs.element(boundBy: 0).swipeLeft()
         let delete = list.buttons["Delete"]
         XCTAssertTrue(delete.waitForExistence(timeout: 3), "no Delete swipe action")
         delete.tap()
-        waitUntil(timeout: 5, "swipe-to-delete didn't remove the song") { songs.count == before - 1 }
-        XCTAssertNotEqual(songs.element(boundBy: 0).label, removed)
+        waitUntil(timeout: 5, "swipe-to-delete didn't remove the song") {
+            songs.element(boundBy: 0).label == second && songs.element(boundBy: 1).label == third
+        }
+        XCTAssertFalse(delete.exists, "Delete action still showing after removing the row")
+    }
+
+    func testQueueSheetMoveSong() {
+        launchPlaying()
+        app.buttons["Up Next"].tap()
+        XCTAssertTrue(app.navigationBars["Queue"].waitForExistence(timeout: 5))
+        let list = app.collectionViews["queueList"]
+        let songs = list.buttons
+        waitUntil(timeout: 5, "queue too short") { songs.count >= 3 }
+        let first = songs.element(boundBy: 0).label
+        let second = songs.element(boundBy: 1).label
+        app.buttons["Edit"].tap()
+        // In edit mode each row gets a drag handle (an image labelled "drag").
+        let handles = list.images.matching(NSPredicate(format: "label == 'drag'"))
+        waitUntil(timeout: 5, "no reorder handles") { handles.count >= 2 }
+        let from = handles.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let to = handles.element(boundBy: 1).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1.2))
+        from.press(forDuration: 0.6, thenDragTo: to)
+        app.buttons["Done"].tap()
+        waitUntil(timeout: 5, "drag didn't reorder Up Next") {
+            songs.element(boundBy: 0).label == second && songs.element(boundBy: 1).label == first
+        }
     }
 
     func testLibraryAndSettingsTabs() {

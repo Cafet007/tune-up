@@ -252,7 +252,11 @@ final class SearchViewModel: ObservableObject {
     @Published var isPlaying: Bool = false
     @Published var streamDebugText: String?
     /// Songs queued for playback; `queueIndex` points at the current one.
-    @Published private(set) var queue: [SearchItem] = []
+    @Published private(set) var queue: [SearchItem] = [] {
+        didSet { updateQueueEntryIDs(from: oldValue) }
+    }
+    /// One stable id per `queue` entry (a song can be queued twice), for list row identity.
+    private(set) var queueEntryIDs: [UUID] = []
     @Published private(set) var queueIndex: Int?
     let clock = PlaybackClock()
     private(set) var elapsedSeconds: Double {
@@ -326,6 +330,26 @@ final class SearchViewModel: ObservableObject {
     var currentItem: SearchItem? {
         guard let queueIndex, queue.indices.contains(queueIndex) else { return nil }
         return queue[queueIndex]
+    }
+
+    /// Carries entry ids across a queue change: entries that stay (or move) keep their id,
+    /// new ones get a fresh one. Diffing keeps every mutation site free of id bookkeeping.
+    private func updateQueueEntryIDs(from old: [SearchItem]) {
+        guard queueEntryIDs.count == old.count else {
+            queueEntryIDs = queue.map { _ in UUID() }
+            return
+        }
+        var ids = queueEntryIDs
+        var removedIDs: [String: [UUID]] = [:]
+        let diff = queue.difference(from: old) { $0.id == $1.id }
+        for case let .remove(offset, song, _) in diff.removals.reversed() {
+            removedIDs[song.id, default: []].append(ids.remove(at: offset))
+        }
+        for case let .insert(offset, song, _) in diff.insertions {
+            // A song removed and re-inserted (a move) keeps its id.
+            ids.insert(removedIDs[song.id]?.popLast() ?? UUID(), at: offset)
+        }
+        queueEntryIDs = ids
     }
 
     var hasNext: Bool { (queueIndex ?? -1) + 1 < queue.count }

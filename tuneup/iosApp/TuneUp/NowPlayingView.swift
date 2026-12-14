@@ -496,11 +496,13 @@ private struct QueueSheet: View {
                 let start = (viewModel.queueIndex ?? 0) + 1
                 Section {
                     if start < viewModel.queue.count {
-                        ForEach(Array(viewModel.queue.enumerated().dropFirst(start)), id: \.offset) { index, song in
+                        // Rows are keyed by queue entry id, not position, so delete/move animate
+                        // the right row; onMove/onDelete offsets are still relative to `start`.
+                        ForEach(upcoming(from: start)) { entry in
                             Button {
-                                viewModel.jump(to: index)
+                                viewModel.jump(to: entry.index)
                             } label: {
-                                SearchResultRow(item: song, showsDownloadButton: false, compact: true)
+                                SearchResultRow(item: entry.song, showsDownloadButton: false, compact: true)
                             }
                             .buttonStyle(.plain)
                         }
@@ -537,6 +539,19 @@ private struct QueueSheet: View {
                     EditButton()
                 }
             }
+        }
+    }
+
+    private struct Entry: Identifiable {
+        let id: UUID
+        let index: Int
+        let song: SearchItem
+    }
+
+    private func upcoming(from start: Int) -> [Entry] {
+        let ids = viewModel.queueEntryIDs
+        return viewModel.queue.indices.dropFirst(start).compactMap { index in
+            ids.indices.contains(index) ? Entry(id: ids[index], index: index, song: viewModel.queue[index]) : nil
         }
     }
 }
