@@ -445,24 +445,32 @@ private struct MiniProgressBar: View {
 private struct Scrubber: View {
     let viewModel: SearchViewModel
     @ObservedObject var clock: PlaybackClock
-    @State private var scrubPosition: Double?
+    @StateObject private var drag = ScrubDrag()
 
     var body: some View {
         let known = clock.duration > 0
         let duration = max(clock.duration, 1)
-        let position = known ? (scrubPosition ?? min(clock.elapsed, duration)) : 0
+        let position = known ? (drag.position ?? min(clock.elapsed, duration)) : 0
         VStack(spacing: 6) {
             Slider(
                 value: Binding(
                     get: { position },
-                    set: { scrubPosition = $0 }
+                    set: { value in
+                        if drag.isActive {
+                            drag.position = value
+                        } else {
+                            viewModel.seek(to: value) // VoiceOver adjustments
+                        }
+                    }
                 ),
                 in: 0...duration,
                 onEditingChanged: { editing in
-                    if !editing, let target = scrubPosition {
+                    drag.isActive = editing
+                    if !editing, let target = drag.position {
+                        // seek() shows the target at once, so the slider doesn't snap back.
                         viewModel.seek(to: target)
-                        scrubPosition = nil
                     }
+                    drag.position = nil
                 }
             )
             .tint(.white)
@@ -479,6 +487,15 @@ private struct Scrubber: View {
         }
         .disabled(!known)
     }
+}
+
+/// The scrubber's drag state. A reference type on purpose: with @State, writes made in
+/// the Slider's onEditingChanged were sometimes lost to a value set arriving in the same
+/// instant, leaving a held position that froze the displayed time.
+@MainActor
+private final class ScrubDrag: ObservableObject {
+    var isActive = false
+    @Published var position: Double?
 }
 
 /// Up Next: the current song, then the queue with drag-to-reorder and swipe-to-remove.

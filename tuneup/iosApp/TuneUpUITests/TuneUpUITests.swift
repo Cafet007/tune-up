@@ -82,10 +82,15 @@ final class TuneUpUITests: XCTestCase {
         pause(1.5)
         let total = elapsed + remaining
         let afterSeek = elapsed
-        XCTAssertEqual(afterSeek / total, 0.5, accuracy: 0.08, "seek didn't land mid-song (\(afterSeek)/\(total))")
+        // adjust(toNormalizedSliderPosition:) itself lands anywhere in ~0.42–0.59 (the thumb
+        // moves while playing), so only check that the seek reached the middle of the song.
+        XCTAssertEqual(afterSeek / total, 0.5, accuracy: 0.12, "seek didn't land mid-song (\(afterSeek)/\(total))")
         pause(3)
-        XCTAssertGreaterThanOrEqual(elapsed, afterSeek - 1, "position snapped back after seeking")
-        XCTAssertEqual(elapsed / total, 0.5, accuracy: 0.08)
+        // Playing on from the seek point: not snapped back, not frozen (a stuck drag value
+        // used to hold the displayed time), not jumped elsewhere.
+        let later = elapsed
+        XCTAssertGreaterThan(later, afterSeek + 1, "displayed position froze or snapped back after seeking")
+        XCTAssertLessThan(later, afterSeek + 10, "position jumped after seeking")
     }
 
     func testSkipForwardAndBack() {
