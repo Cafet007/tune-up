@@ -1,3 +1,5 @@
+import AVKit
+import MediaPlayer
 import Shared
 import SwiftUI
 
@@ -10,7 +12,7 @@ struct MiniPlayerBar: View {
             VStack(spacing: 0) {
                 ProgressView(value: progress)
                     .progressViewStyle(.linear)
-                    .tint(.primary)
+                    .tint(.accentColor)
                     .scaleEffect(x: 1, y: 0.6, anchor: .center)
 
                 HStack(spacing: 12) {
@@ -82,78 +84,203 @@ struct MiniPlayerBar: View {
     }
 }
 
-/// Full-screen player: artwork, scrubber, transport, like/download, and the queue.
+/// Full-screen player: artwork over a blurred backdrop, scrubber, transport,
+/// volume, and a control bar (shuffle, repeat, AirPlay, sleep timer, queue).
 struct NowPlayingView: View {
     @ObservedObject var viewModel: SearchViewModel
     @ObservedObject private var library = LibraryStore.shared
     @Environment(\.dismiss) private var dismiss
     @State private var scrubPosition: Double?
+    @State private var isQueuePresented = false
 
     var body: some View {
-        NavigationStack {
-            List {
-                if let item = viewModel.selectedPlaybackItem {
-                    Section {
-                        header(item)
-                        scrubber
-                        transport
-                        actions(item)
-                    }
-                    .listRowSeparator(.hidden)
-
-                    if let message = viewModel.playbackErrorMessage ?? viewModel.playerErrorMessage {
-                        Section {
-                            Label(message, systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(.orange)
+        ZStack {
+            if let item = viewModel.selectedPlaybackItem {
+                GeometryReader { proxy in
+                    let artSize = min(proxy.size.width - 56, proxy.size.height * 0.42)
+                    VStack(spacing: 0) {
+                        topBar(item)
+                        Spacer(minLength: 12)
+                        artwork(item, size: artSize)
+                        Spacer(minLength: 16)
+                        VStack(spacing: 22) {
+                            titleRow(item)
+                            scrubber
+                            transport
+                            VolumeControl()
+                            controlBar(item)
                         }
+                        .padding(.horizontal, 28)
+                        .padding(.bottom, 12)
                     }
-
-                    upNext
-
-                    Section {
-                        DisclosureGroup("Stream info") {
-                            streamInfo
-                        }
-                    }
-                } else {
-                    ContentUnavailableView("Nothing Playing", systemImage: "music.note")
+                    .frame(maxWidth: .infinity)
                 }
+            } else {
+                ContentUnavailableView("Nothing Playing", systemImage: "music.note")
             }
-            .listStyle(.insetGrouped)
-            .navigationTitle("Now Playing")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                }
-            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // As a background the (scaled-to-fill) artwork can't widen the layout.
+        .background { backdrop }
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
+        .sheet(isPresented: $isQueuePresented) {
+            QueueSheet(viewModel: viewModel)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
     }
 
-    private func header(_ item: SearchItem) -> some View {
-        VStack(spacing: 14) {
-            ArtworkView(urlString: item.thumbnailUrl, size: 260)
-                .shadow(radius: 12, y: 6)
-            VStack(spacing: 4) {
-                Text(item.title)
+    // MARK: Backdrop
+
+    private var backdrop: some View {
+        ZStack {
+            Color.black
+            if let urlString = viewModel.selectedPlaybackItem?.thumbnailUrl,
+               let url = URL(string: urlString) {
+                Color.clear
+                    .overlay {
+                        AsyncImage(url: url) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            Color.clear
+                        }
+                    }
+                    .clipped()
+                    .blur(radius: 60, opaque: true)
+                .saturation(1.4)
+                .opacity(0.75)
+            }
+            LinearGradient(
+                colors: [.black.opacity(0.15), .black.opacity(0.65)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .ignoresSafeArea()
+    }
+
+    // MARK: Sections
+
+    private func topBar(_ item: SearchItem) -> some View {
+        HStack {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "chevron.down")
                     .font(.title3.weight(.semibold))
-                    .multilineTextAlignment(.center)
-                    .lineLimit(3)
-                if !item.artists.isEmpty {
-                    Text(item.artists)
-                        .font(.body)
-                        .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Close")
+
+            Spacer()
+
+            VStack(spacing: 2) {
+                Text("NOW PLAYING")
+                    .font(.caption2.weight(.semibold))
+                    .tracking(1.2)
+                    .foregroundStyle(.white.opacity(0.7))
+                if let source = viewModel.playbackResult?.sourceClient {
+                    Text(source == "Offline" ? "Downloaded" : "Streaming")
+                        .font(.caption.weight(.medium))
                 }
             }
+
+            Spacer()
+
+            Menu {
+                songMenu(item)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.title3.weight(.semibold))
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("More")
         }
-        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 12)
         .padding(.top, 8)
     }
 
+    @ViewBuilder
+    private func songMenu(_ item: SearchItem) -> some View {
+        Button {
+            library.toggleLike(item)
+        } label: {
+            if library.isLiked(item.id) {
+                Label("Remove from Liked", systemImage: "heart.slash")
+            } else {
+                Label("Like", systemImage: "heart")
+            }
+        }
+        if DownloadManager.shared.isDownloaded(item.id) {
+            Button(role: .destructive) {
+                DownloadManager.shared.delete(item.id)
+            } label: {
+                Label("Remove Download", systemImage: "trash")
+            }
+        } else {
+            Button {
+                DownloadManager.shared.download(item)
+            } label: {
+                Label("Download", systemImage: "arrow.down.circle")
+            }
+        }
+        Divider()
+        if let result = viewModel.playbackResult {
+            Text("Format: \(result.mimeType)")
+            Text("Source: \(result.sourceClient)")
+        }
+        Text("Player: \(viewModel.playerStatusText ?? "—")")
+    }
+
+    private func artwork(_ item: SearchItem, size: CGFloat) -> some View {
+        ArtworkView(urlString: item.thumbnailUrl, size: size)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
+            .scaleEffect(viewModel.isPlaying ? 1 : 0.86)
+            .animation(.spring(response: 0.45, dampingFraction: 0.7), value: viewModel.isPlaying)
+            .frame(maxWidth: .infinity)
+    }
+
+    private func titleRow(_ item: SearchItem) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.title)
+                    .font(.title3.weight(.bold))
+                    .lineLimit(1)
+                Text(item.artists.isEmpty ? " " : item.artists)
+                    .font(.body)
+                    .foregroundStyle(.white.opacity(0.7))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Button {
+                library.toggleLike(item)
+            } label: {
+                Image(systemName: library.isLiked(item.id) ? "heart.fill" : "heart")
+                    .font(.title2)
+                    .foregroundStyle(library.isLiked(item.id) ? Color.pink : Color.white)
+                    .symbolEffect(.bounce, value: library.isLiked(item.id))
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel(library.isLiked(item.id) ? "Unlike" : "Like")
+        }
+        .overlay(alignment: .bottom) {
+            if let message = viewModel.playbackErrorMessage ?? viewModel.playerErrorMessage {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .lineLimit(1)
+                    .offset(y: 18)
+            }
+        }
+    }
+
     private var scrubber: some View {
+        let known = viewModel.durationSeconds > 0
         let duration = max(viewModel.durationSeconds, 1)
-        let position = scrubPosition ?? min(viewModel.elapsedSeconds, duration)
-        return VStack(spacing: 4) {
+        let position = known ? (scrubPosition ?? min(viewModel.elapsedSeconds, duration)) : 0
+        return VStack(spacing: 6) {
             Slider(
                 value: Binding(
                     get: { position },
@@ -167,106 +294,268 @@ struct NowPlayingView: View {
                     }
                 }
             )
+            .tint(.white)
             HStack {
-                Text(SearchViewModel.formatPlaybackTime(position))
+                Text(SearchViewModel.formatPlaybackTime(known ? position : viewModel.elapsedSeconds))
                 Spacer()
-                Text("-" + SearchViewModel.formatPlaybackTime(max(0, duration - position)))
+                Text(known ? "-" + SearchViewModel.formatPlaybackTime(max(0, duration - position)) : "--:--")
             }
             .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.white.opacity(0.7))
         }
         .disabled(viewModel.durationSeconds <= 0)
     }
 
     private var transport: some View {
-        HStack(spacing: 44) {
-            Button {
-                viewModel.playPrevious()
-            } label: {
-                Image(systemName: "backward.fill").font(.title)
+        HStack {
+            transportButton("gobackward.15", size: 24, label: "Back 15 seconds") {
+                viewModel.skip(by: -15)
             }
-            .accessibilityLabel("Previous")
-
-            Group {
+            Spacer()
+            transportButton("backward.fill", size: 30, label: "Previous") {
+                viewModel.playPrevious()
+            }
+            Spacer()
+            ZStack {
+                Circle().fill(.white)
                 if viewModel.isResolvingPlayback {
-                    ProgressView().controlSize(.large)
+                    ProgressView().tint(.black).controlSize(.large)
                 } else {
-                    Button {
-                        viewModel.togglePlayback()
-                    } label: {
-                        Image(systemName: viewModel.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                            .font(.system(size: 64))
-                    }
-                    .accessibilityLabel(viewModel.isPlaying ? "Pause" : "Play")
+                    Image(systemName: viewModel.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 30, weight: .bold))
+                        .foregroundStyle(.black)
+                        .contentTransition(.symbolEffect(.replace))
+                        .offset(x: viewModel.isPlaying ? 0 : 2)
                 }
             }
-            .frame(width: 72, height: 72)
-
-            Button {
-                viewModel.playNext()
-            } label: {
-                Image(systemName: "forward.fill").font(.title)
-            }
-            .disabled(!viewModel.hasNext)
-            .accessibilityLabel("Next")
-        }
-        .buttonStyle(.plain)
-        .frame(maxWidth: .infinity)
-    }
-
-    private func actions(_ item: SearchItem) -> some View {
-        HStack {
-            Button {
-                library.toggleLike(item)
-            } label: {
-                Image(systemName: library.isLiked(item.id) ? "heart.fill" : "heart")
-                    .font(.title2)
-                    .foregroundStyle(library.isLiked(item.id) ? .pink : .primary)
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(library.isLiked(item.id) ? "Unlike" : "Like")
-
+            .frame(width: 76, height: 76)
+            .contentShape(Circle())
+            .onTapGesture { viewModel.togglePlayback() }
+            .accessibilityElement()
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(viewModel.isPlaying ? "Pause" : "Play")
             Spacer()
-
-            DownloadButton(item: item)
+            transportButton("forward.fill", size: 30, label: "Next") {
+                viewModel.playNext()
+            }
+            .disabled(!viewModel.hasNext && viewModel.repeatMode != .all)
+            Spacer()
+            transportButton("goforward.15", size: 24, label: "Forward 15 seconds") {
+                viewModel.skip(by: 15)
+            }
         }
-        .padding(.horizontal, 8)
     }
 
-    @ViewBuilder
-    private var upNext: some View {
-        let start = (viewModel.queueIndex ?? 0) + 1
-        if start < viewModel.queue.count {
-            Section("Up Next") {
-                ForEach(Array(viewModel.queue.enumerated().dropFirst(start)), id: \.offset) { index, song in
-                    Button {
-                        viewModel.jump(to: index)
-                    } label: {
-                        SearchResultRow(item: song, showsDownloadButton: false, compact: true)
+    private func transportButton(
+        _ symbol: String,
+        size: CGFloat,
+        label: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size, weight: .semibold))
+                .frame(width: 48, height: 48)
+        }
+        .buttonStyle(PressableButtonStyle())
+        .accessibilityLabel(label)
+    }
+
+    private func controlBar(_ item: SearchItem) -> some View {
+        HStack {
+            toggleButton(
+                "shuffle",
+                isOn: viewModel.isShuffled,
+                label: viewModel.isShuffled ? "Shuffle on" : "Shuffle off"
+            ) {
+                viewModel.toggleShuffle()
+            }
+            Spacer()
+            toggleButton(
+                viewModel.repeatMode == .one ? "repeat.1" : "repeat",
+                isOn: viewModel.repeatMode != .off,
+                label: repeatLabel
+            ) {
+                viewModel.cycleRepeatMode()
+            }
+            Spacer()
+            AirPlayButton()
+                .frame(width: 44, height: 44)
+            Spacer()
+            sleepTimerMenu
+            Spacer()
+            Button {
+                isQueuePresented = true
+            } label: {
+                Image(systemName: "list.bullet")
+                    .font(.title3)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Up Next")
+        }
+        .foregroundStyle(.white.opacity(0.85))
+    }
+
+    private var repeatLabel: String {
+        switch viewModel.repeatMode {
+        case .off: return "Repeat off"
+        case .all: return "Repeat all"
+        case .one: return "Repeat one"
+        }
+    }
+
+    private func toggleButton(
+        _ symbol: String,
+        isOn: Bool,
+        label: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.title3.weight(isOn ? .bold : .regular))
+                .foregroundStyle(isOn ? Color.black : Color.white.opacity(0.85))
+                .frame(width: 40, height: 40)
+                .background(isOn ? Color.white : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .frame(width: 44, height: 44)
+        }
+        .accessibilityLabel(label)
+    }
+
+    private var sleepTimerActive: Bool {
+        viewModel.sleepTimerEnd != nil || viewModel.stopsAtEndOfSong
+    }
+
+    private var sleepTimerMenu: some View {
+        Menu {
+            if let end = viewModel.sleepTimerEnd {
+                Text("Pauses at \(end.formatted(date: .omitted, time: .shortened))")
+            } else if viewModel.stopsAtEndOfSong {
+                Text("Pauses at end of song")
+            }
+            ForEach([5, 15, 30, 45, 60], id: \.self) { minutes in
+                Button("\(minutes) minutes") { viewModel.setSleepTimer(minutes: minutes) }
+            }
+            Button("End of Song") { viewModel.setSleepTimer(minutes: nil) }
+            if sleepTimerActive {
+                Divider()
+                Button("Turn Off Timer", role: .destructive) { viewModel.cancelSleepTimer() }
+            }
+        } label: {
+            Image(systemName: sleepTimerActive ? "moon.zzz.fill" : "moon.zzz")
+                .font(.title3)
+                .foregroundStyle(sleepTimerActive ? Color.yellow : Color.white.opacity(0.85))
+                .frame(width: 44, height: 44)
+        }
+        .accessibilityLabel(sleepTimerActive ? "Sleep timer on" : "Sleep timer")
+    }
+}
+
+/// Up Next: the current song, then the queue with drag-to-reorder and swipe-to-remove.
+private struct QueueSheet: View {
+    @ObservedObject var viewModel: SearchViewModel
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let current = viewModel.currentItem {
+                    Section("Now Playing") {
+                        SearchResultRow(item: current, showsDownloadButton: false, compact: true)
                     }
-                    .buttonStyle(.plain)
-                    .swipeActions {
-                        Button(role: .destructive) {
-                            viewModel.removeFromQueue(at: index)
-                        } label: {
-                            Label("Remove", systemImage: "minus.circle")
+                }
+                let start = (viewModel.queueIndex ?? 0) + 1
+                Section {
+                    if start < viewModel.queue.count {
+                        ForEach(Array(viewModel.queue.enumerated().dropFirst(start)), id: \.offset) { index, song in
+                            Button {
+                                viewModel.jump(to: index)
+                            } label: {
+                                SearchResultRow(item: song, showsDownloadButton: false, compact: true)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .onMove { viewModel.moveUpcoming(fromOffsets: $0, toOffset: $1) }
+                        .onDelete { offsets in
+                            for offset in offsets.sorted(by: >) {
+                                viewModel.removeFromQueue(at: offset + start)
+                            }
+                        }
+                    } else {
+                        Text("Nothing queued. Long-press a song to add it.")
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    HStack {
+                        Text("Up Next")
+                        Spacer()
+                        if viewModel.isShuffled {
+                            Label("Shuffled", systemImage: "shuffle").labelStyle(.titleAndIcon)
                         }
                     }
                 }
             }
+            .navigationTitle("Queue")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if (viewModel.queueIndex ?? 0) + 1 < viewModel.queue.count {
+                        Button("Clear", role: .destructive) { viewModel.clearUpNext() }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    EditButton()
+                }
+            }
         }
+    }
+}
+
+/// Scales a button down slightly while pressed.
+private struct PressableButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.85 : 1)
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
+/// System volume slider (controls the device volume, works with hardware buttons).
+private struct VolumeControl: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "speaker.fill")
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.7))
+            SystemVolumeSlider()
+                .frame(height: 34)
+            Image(systemName: "speaker.wave.3.fill")
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.7))
+        }
+    }
+}
+
+private struct SystemVolumeSlider: UIViewRepresentable {
+    func makeUIView(context: Context) -> MPVolumeView {
+        let view = MPVolumeView(frame: .zero)
+        view.tintColor = .white
+        return view
     }
 
-    @ViewBuilder
-    private var streamInfo: some View {
-        if let result = viewModel.playbackResult {
-            PlaybackInfoRow(label: "Format", value: result.mimeType)
-            PlaybackInfoRow(label: "Source", value: result.sourceClient)
-            PlaybackInfoRow(label: "Player", value: viewModel.playerStatusText ?? "—")
-        } else {
-            PlaybackInfoRow(label: "Player", value: viewModel.playerStatusText ?? "Not loaded")
-        }
+    func updateUIView(_ uiView: MPVolumeView, context: Context) {}
+}
+
+/// AirPlay / Bluetooth output picker.
+private struct AirPlayButton: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.tintColor = UIColor.white.withAlphaComponent(0.85)
+        view.activeTintColor = .systemPink
+        view.prioritizesVideoDevices = false
+        return view
     }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
 extension View {

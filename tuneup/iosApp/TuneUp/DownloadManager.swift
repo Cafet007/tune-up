@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Shared
 import SwiftUI
@@ -11,8 +12,11 @@ struct DownloadedSong: Codable, Identifiable, Equatable {
     let album: String?
     let duration: String?
     let thumbnailUrl: String?
-    let byteCount: Int64
+    var byteCount: Int64
     let downloadedAt: Date
+    /// True once the DASH (fragmented MP4) download has been rewritten as a plain .m4a.
+    /// AVPlayer misreads fragmented files' duration (2x–4x too long) and can't seek them reliably.
+    var remuxed: Bool? = nil
 
     var subtitle: String {
         [artists, album, duration]
@@ -136,6 +140,8 @@ final class DownloadManager: ObservableObject {
                 let finalURL = self.audioURL(for: id)
                 try? FileManager.default.removeItem(at: finalURL)
                 try FileManager.default.moveItem(at: partURL, to: finalURL)
+                let remuxed = await Self.remux(fileAt: finalURL)
+                let finalBytes = Self.fileSize(finalURL) ?? bytes
                 await self.saveArtwork(from: item.thumbnailUrl, id: id)
 
                 let song = DownloadedSong(
@@ -145,8 +151,9 @@ final class DownloadManager: ObservableObject {
                     album: item.album,
                     duration: item.duration,
                     thumbnailUrl: item.thumbnailUrl,
-                    byteCount: bytes,
-                    downloadedAt: Date()
+                    byteCount: finalBytes,
+                    downloadedAt: Date(),
+                    remuxed: remuxed
                 )
                 self.songs.removeAll { $0.id == id }
                 self.songs.insert(song, at: 0)
@@ -290,6 +297,61 @@ final class DownloadManager: ObservableObject {
               let decoded = try? JSONDecoder().decode([DownloadedSong].self, from: data) else { return }
         // Drop entries whose audio file has gone missing.
         songs = decoded.filter { FileManager.default.fileExists(atPath: audioURL(for: $0.id).path) }
+        remuxLegacyDownloads()
+    }
+
+    /// One-time fix-up for songs downloaded before remuxing existed.
+    private func remuxLegacyDownloads() {
+        let pending = songs.filter { $0.remuxed != true }.map(\.id)
+        guard !pending.isEmpty else { return }
+        Task { [weak self] in
+            for id in pending {
+                guard let self else { return }
+                let url = self.audioURL(for: id)
+                let ok = await Self.remux(fileAt: url)
+                guard let index = self.songs.firstIndex(where: { $0.id == id }) else { continue }
+                self.songs[index].remuxed = ok
+                if let size = Self.fileSize(url) { self.songs[index].byteCount = size }
+                NSLog("[TuneUpDownload] remux legacy id=\(id) ok=\(ok)")
+            }
+            self?.saveIndex()
+        }
+    }
+
+    // MARK: - Remux
+
+    /// Rewrites a fragmented (DASH) MP4 as a regular .m4a in place, without re-encoding.
+    /// Returns false (and leaves the original untouched) if the export fails.
+    nonisolated static func remux(fileAt url: URL) async -> Bool {
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
+            return false
+        }
+        let tempURL = url.deletingLastPathComponent()
+            .appendingPathComponent("remux-\(UUID().uuidString).m4a")
+        export.outputURL = tempURL
+        export.outputFileType = .m4a
+        export.shouldOptimizeForNetworkUse = false
+
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            export.exportAsynchronously { continuation.resume() }
+        }
+        guard export.status == .completed else {
+            NSLog("[TuneUpDownload] remux failed: \(export.error?.localizedDescription ?? "unknown")")
+            try? FileManager.default.removeItem(at: tempURL)
+            return false
+        }
+        do {
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: tempURL)
+            return true
+        } catch {
+            try? FileManager.default.removeItem(at: tempURL)
+            return false
+        }
+    }
+
+    nonisolated private static func fileSize(_ url: URL) -> Int64? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
     }
 
     private func saveIndex() {

@@ -42,6 +42,7 @@ struct ContentView: View {
         }
         .sheet(isPresented: $viewModel.isPlaybackSheetPresented) {
             NowPlayingView(viewModel: viewModel)
+                .presentationDragIndicator(.visible)
         }
         #if DEBUG
         .task {
@@ -246,6 +247,27 @@ final class SearchViewModel: ObservableObject {
     @Published private(set) var queueIndex: Int?
     @Published private(set) var elapsedSeconds: Double = 0
     @Published private(set) var durationSeconds: Double = 0
+    @Published var repeatMode: RepeatMode = .off
+    @Published private(set) var isShuffled = false
+    /// When the sleep timer will pause playback; `stopsAtEndOfSong` covers the "end of song" option.
+    @Published private(set) var sleepTimerEnd: Date?
+    @Published private(set) var stopsAtEndOfSong = false
+
+    enum RepeatMode {
+        case off, all, one
+
+        var next: RepeatMode {
+            switch self {
+            case .off: return .all
+            case .all: return .one
+            case .one: return .off
+            }
+        }
+    }
+
+    /// Queue order before shuffling, restored when shuffle is turned off.
+    private var unshuffledQueue: [SearchItem]?
+    private var sleepTimerTask: Task<Void, Never>?
 
     let iframePlayer = YouTubeIframePlayer()
     /// Position to seek to once the next item is ready (restored session).
@@ -294,10 +316,18 @@ final class SearchViewModel: ObservableObject {
             queue = [item]
             queueIndex = 0
         }
+        if isShuffled {
+            unshuffledQueue = queue
+            shuffleUpcoming()
+        }
         loadAndPlay(item)
     }
 
     func playNext() {
+        if !hasNext, repeatMode == .all, !queue.isEmpty {
+            jump(to: 0)
+            return
+        }
         guard hasNext, let queueIndex else {
             // End of queue: rewind and stop.
             seek(to: 0)
@@ -307,6 +337,94 @@ final class SearchViewModel: ObservableObject {
         }
         self.queueIndex = queueIndex + 1
         loadAndPlay(queue[queueIndex + 1])
+    }
+
+    /// Called when the current song finishes on its own (not when the user taps Next).
+    private func handleTrackEnded() {
+        if stopsAtEndOfSong {
+            cancelSleepTimer()
+            seek(to: 0)
+            pauseFromRemote()
+            playerStatusText = "Sleep timer"
+            return
+        }
+        if repeatMode == .one {
+            seek(to: 0)
+            resumeFromRemote()
+            return
+        }
+        playNext()
+    }
+
+    // MARK: - Shuffle / repeat / sleep
+
+    func toggleShuffle() {
+        if isShuffled {
+            if let original = unshuffledQueue, let current = currentItem {
+                let added = queue.filter { item in !original.contains { $0.id == item.id } }
+                let kept = original.filter { item in queue.contains { $0.id == item.id } }
+                queue = kept + added
+                queueIndex = queue.firstIndex { $0.id == current.id } ?? 0
+            }
+            unshuffledQueue = nil
+            isShuffled = false
+        } else {
+            unshuffledQueue = queue
+            shuffleUpcoming()
+            isShuffled = true
+        }
+        saveSession(force: true)
+    }
+
+    private func shuffleUpcoming() {
+        guard let queueIndex, queueIndex < queue.count else { return }
+        let upcoming = queue[(queueIndex + 1)...].shuffled()
+        queue = Array(queue[...queueIndex]) + upcoming
+    }
+
+    func cycleRepeatMode() {
+        repeatMode = repeatMode.next
+    }
+
+    /// Pauses playback after `minutes`, or at the end of the current song when nil.
+    func setSleepTimer(minutes: Int?) {
+        cancelSleepTimer()
+        guard let minutes else {
+            stopsAtEndOfSong = true
+            return
+        }
+        let end = Date().addingTimeInterval(TimeInterval(minutes * 60))
+        sleepTimerEnd = end
+        sleepTimerTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(end.timeIntervalSinceNow))
+            guard !Task.isCancelled, let self else { return }
+            self.pauseFromRemote()
+            self.playerStatusText = "Sleep timer"
+            self.sleepTimerEnd = nil
+        }
+    }
+
+    func cancelSleepTimer() {
+        sleepTimerTask?.cancel()
+        sleepTimerTask = nil
+        sleepTimerEnd = nil
+        stopsAtEndOfSong = false
+    }
+
+    /// Reorders songs in Up Next; offsets are relative to the first upcoming song.
+    func moveUpcoming(fromOffsets offsets: IndexSet, toOffset destination: Int) {
+        guard let queueIndex else { return }
+        let start = queueIndex + 1
+        queue.move(fromOffsets: IndexSet(offsets.map { $0 + start }), toOffset: destination + start)
+        saveSession(force: true)
+    }
+
+    func clearUpNext() {
+        guard let queueIndex else { return }
+        queue.removeSubrange((queueIndex + 1)...)
+        unshuffledQueue = nil
+        isShuffled = false
+        saveSession(force: true)
     }
 
     /// Restarts the song if more than 3 s in; otherwise goes to the previous song.
@@ -448,7 +566,7 @@ final class SearchViewModel: ObservableObject {
             case .ended:
                 self.isPlaying = false
                 self.playerStatusText = "Ended"
-                self.playNext()
+                self.handleTrackEnded()
             case .unstarted, .cued:
                 break
             }
@@ -554,7 +672,10 @@ final class SearchViewModel: ObservableObject {
         }
         registerRemoteCommandsIfNeeded()
         updateNowPlayingMetadata(item: item, result: result)
-        configureAndPlay(AVPlayerItem(url: url))
+        // Precise timing makes AVFoundation scan the file instead of estimating its
+        // duration, which matters for downloads still in fragmented (DASH) form.
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        configureAndPlay(AVPlayerItem(asset: asset))
     }
 
     /// Primary playback path: resolve the IOS client's HLS manifest, pick the audio-only
@@ -971,17 +1092,21 @@ final class SearchViewModel: ObservableObject {
     }
 
     func seek(to seconds: Double) {
+        var target = max(0, seconds)
+        if durationSeconds > 1 { target = min(target, durationSeconds - 0.5) }
+        elapsedSeconds = target
         if let player {
-            player.seek(to: CMTime(seconds: max(0, seconds), preferredTimescale: 600)) { [weak self] _ in
+            let time = CMTime(seconds: target, preferredTimescale: 600)
+            player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
                 Task { @MainActor in self?.updateNowPlayingPlaybackState() }
             }
             return
         }
-        iframePlayer.seek(to: max(0, seconds))
+        iframePlayer.seek(to: target)
         updateNowPlayingPlaybackState()
     }
 
-    private func skip(by deltaSeconds: Double) {
+    func skip(by deltaSeconds: Double) {
         let current = player.map { $0.currentTime().seconds } ?? iframePlayer.currentTime
         seek(to: (current.isFinite ? current : 0) + deltaSeconds)
     }
@@ -1039,7 +1164,7 @@ final class SearchViewModel: ObservableObject {
         let playing: Bool
         if let player {
             elapsed = player.currentTime().seconds
-            duration = player.currentItem?.duration.seconds ?? 0
+            duration = sanitizedPlayerDuration(player.currentItem?.duration.seconds)
             playing = player.timeControlStatus == .playing
         } else {
             elapsed = iframePlayer.currentTime
@@ -1057,6 +1182,15 @@ final class SearchViewModel: ObservableObject {
     private func clearNowPlayingInfo() {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         nowPlayingArtworkURLString = nil
+    }
+
+    /// AVPlayer's duration, unless it is clearly wrong: fragmented MP4 downloads can report
+    /// 2x–4x the real length. Then the song's listed duration is used instead.
+    private func sanitizedPlayerDuration(_ reported: Double?) -> Double {
+        let listed = Self.parseDurationSeconds(currentItem?.duration ?? selectedPlaybackItem?.duration) ?? 0
+        guard let reported, reported.isFinite, reported > 0 else { return listed }
+        if listed > 0, reported > listed * 1.25 { return listed }
+        return reported
     }
 
     static func parseDurationSeconds(_ text: String?) -> Double? {
@@ -1233,7 +1367,7 @@ final class SearchViewModel: ObservableObject {
             Task { @MainActor in
                 self?.isPlaying = false
                 self?.playerStatusText = "Ended"
-                self?.playNext()
+                self?.handleTrackEnded()
             }
         }
         playbackFailureObserver = NotificationCenter.default.addObserver(
@@ -1348,9 +1482,8 @@ final class SearchViewModel: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 if time.seconds.isFinite { self.elapsedSeconds = time.seconds }
-                if let duration = self.player?.currentItem?.duration.seconds, duration.isFinite, duration > 0 {
-                    self.durationSeconds = duration
-                }
+                let duration = self.sanitizedPlayerDuration(self.player?.currentItem?.duration.seconds)
+                if duration > 0 { self.durationSeconds = duration }
                 self.saveSession()
                 self.playbackElapsedText = Self.formatPlaybackTime(time.seconds)
                 self.updateNowPlayingPlaybackState()
