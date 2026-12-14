@@ -10,10 +10,7 @@ struct MiniPlayerBar: View {
     var body: some View {
         if let item = viewModel.selectedPlaybackItem {
             VStack(spacing: 0) {
-                ProgressView(value: progress)
-                    .progressViewStyle(.linear)
-                    .tint(.accentColor)
-                    .scaleEffect(x: 1, y: 0.6, anchor: .center)
+                MiniProgressBar(clock: viewModel.clock)
 
                 HStack(spacing: 12) {
                     Button {
@@ -35,6 +32,7 @@ struct MiniPlayerBar: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("miniPlayer")
 
                     if viewModel.isResolvingPlayback {
                         ProgressView()
@@ -57,7 +55,7 @@ struct MiniPlayerBar: View {
                             .font(.title3)
                             .frame(width: 36, height: 36)
                     }
-                    .disabled(!viewModel.hasNext)
+                    .disabled(!viewModel.hasNext && viewModel.repeatMode != .all)
                     .accessibilityLabel("Next")
                 }
                 .buttonStyle(.plain)
@@ -72,11 +70,6 @@ struct MiniPlayerBar: View {
         }
     }
 
-    private var progress: Double {
-        guard viewModel.durationSeconds > 0 else { return 0 }
-        return min(1, max(0, viewModel.elapsedSeconds / viewModel.durationSeconds))
-    }
-
     private func statusLine(for item: SearchItem) -> String {
         if viewModel.isResolvingPlayback { return "Loading…" }
         if viewModel.playbackErrorMessage != nil || viewModel.playerErrorMessage != nil { return "Couldn't play" }
@@ -89,8 +82,8 @@ struct MiniPlayerBar: View {
 struct NowPlayingView: View {
     @ObservedObject var viewModel: SearchViewModel
     @ObservedObject private var library = LibraryStore.shared
+    @ObservedObject private var downloads = DownloadManager.shared
     @Environment(\.dismiss) private var dismiss
-    @State private var scrubPosition: Double?
     @State private var isQueuePresented = false
 
     var body: some View {
@@ -212,25 +205,31 @@ struct NowPlayingView: View {
                 Label("Like", systemImage: "heart")
             }
         }
-        if DownloadManager.shared.isDownloaded(item.id) {
+        if downloads.isDownloaded(item.id) {
             Button(role: .destructive) {
-                DownloadManager.shared.delete(item.id)
+                downloads.delete(item.id)
             } label: {
                 Label("Remove Download", systemImage: "trash")
             }
-        } else {
+        } else if downloads.states[item.id] == nil {
             Button {
-                DownloadManager.shared.download(item)
+                downloads.download(item)
             } label: {
                 Label("Download", systemImage: "arrow.down.circle")
+            }
+        } else {
+            Button {
+                downloads.cancel(item.id)
+            } label: {
+                Label("Cancel Download", systemImage: "stop.circle")
             }
         }
         Divider()
         if let result = viewModel.playbackResult {
+            // Static details only: a value that changes while the menu is open makes it blink.
             Text("Format: \(result.mimeType)")
             Text("Source: \(result.sourceClient)")
         }
-        Text("Player: \(viewModel.playerStatusText ?? "—")")
     }
 
     private func artwork(_ item: SearchItem, size: CGFloat) -> some View {
@@ -248,6 +247,7 @@ struct NowPlayingView: View {
                 Text(item.title)
                     .font(.title3.weight(.bold))
                     .lineLimit(1)
+                    .accessibilityIdentifier("nowPlayingTitle")
                 Text(item.artists.isEmpty ? " " : item.artists)
                     .font(.body)
                     .foregroundStyle(.white.opacity(0.7))
@@ -264,6 +264,7 @@ struct NowPlayingView: View {
                     .frame(width: 44, height: 44)
             }
             .accessibilityLabel(library.isLiked(item.id) ? "Unlike" : "Like")
+            .accessibilityIdentifier("likeButton")
         }
         .overlay(alignment: .bottom) {
             if let message = viewModel.playbackErrorMessage ?? viewModel.playerErrorMessage {
@@ -277,33 +278,7 @@ struct NowPlayingView: View {
     }
 
     private var scrubber: some View {
-        let known = viewModel.durationSeconds > 0
-        let duration = max(viewModel.durationSeconds, 1)
-        let position = known ? (scrubPosition ?? min(viewModel.elapsedSeconds, duration)) : 0
-        return VStack(spacing: 6) {
-            Slider(
-                value: Binding(
-                    get: { position },
-                    set: { scrubPosition = $0 }
-                ),
-                in: 0...duration,
-                onEditingChanged: { editing in
-                    if !editing, let target = scrubPosition {
-                        viewModel.seek(to: target)
-                        scrubPosition = nil
-                    }
-                }
-            )
-            .tint(.white)
-            HStack {
-                Text(SearchViewModel.formatPlaybackTime(known ? position : viewModel.elapsedSeconds))
-                Spacer()
-                Text(known ? "-" + SearchViewModel.formatPlaybackTime(max(0, duration - position)) : "--:--")
-            }
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.white.opacity(0.7))
-        }
-        .disabled(viewModel.durationSeconds <= 0)
+        Scrubber(viewModel: viewModel, clock: viewModel.clock)
     }
 
     private var transport: some View {
@@ -315,6 +290,7 @@ struct NowPlayingView: View {
             transportButton("backward.fill", size: 30, label: "Previous") {
                 viewModel.playPrevious()
             }
+            .accessibilityIdentifier("previousTrack")
             Spacer()
             ZStack {
                 Circle().fill(.white)
@@ -334,10 +310,12 @@ struct NowPlayingView: View {
             .accessibilityElement()
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(viewModel.isPlaying ? "Pause" : "Play")
+            .accessibilityIdentifier("playPause")
             Spacer()
             transportButton("forward.fill", size: 30, label: "Next") {
                 viewModel.playNext()
             }
+            .accessibilityIdentifier("nextTrack")
             .disabled(!viewModel.hasNext && viewModel.repeatMode != .all)
             Spacer()
             transportButton("goforward.15", size: 24, label: "Forward 15 seconds") {
@@ -450,6 +428,59 @@ struct NowPlayingView: View {
     }
 }
 
+/// Mini player's progress line; observes only the clock so ticks don't redraw the bar.
+private struct MiniProgressBar: View {
+    @ObservedObject var clock: PlaybackClock
+
+    var body: some View {
+        ProgressView(value: clock.duration > 0 ? min(1, max(0, clock.elapsed / clock.duration)) : 0)
+            .progressViewStyle(.linear)
+            .tint(.accentColor)
+            .scaleEffect(x: 1, y: 0.6, anchor: .center)
+    }
+}
+
+/// Position slider. Observes only the clock, so the rest of Now Playing (and its menus)
+/// isn't redrawn on every tick. Holds the dragged value until the seek is issued.
+private struct Scrubber: View {
+    let viewModel: SearchViewModel
+    @ObservedObject var clock: PlaybackClock
+    @State private var scrubPosition: Double?
+
+    var body: some View {
+        let known = clock.duration > 0
+        let duration = max(clock.duration, 1)
+        let position = known ? (scrubPosition ?? min(clock.elapsed, duration)) : 0
+        VStack(spacing: 6) {
+            Slider(
+                value: Binding(
+                    get: { position },
+                    set: { scrubPosition = $0 }
+                ),
+                in: 0...duration,
+                onEditingChanged: { editing in
+                    if !editing, let target = scrubPosition {
+                        viewModel.seek(to: target)
+                        scrubPosition = nil
+                    }
+                }
+            )
+            .tint(.white)
+            .accessibilityIdentifier("scrubber")
+            HStack {
+                Text(SearchViewModel.formatPlaybackTime(known ? position : clock.elapsed))
+                    .accessibilityIdentifier("elapsedTime")
+                Spacer()
+                Text(known ? "-" + SearchViewModel.formatPlaybackTime(max(0, duration - position)) : "--:--")
+                    .accessibilityIdentifier("remainingTime")
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.white.opacity(0.7))
+        }
+        .disabled(!known)
+    }
+}
+
 /// Up Next: the current song, then the queue with drag-to-reorder and swipe-to-remove.
 private struct QueueSheet: View {
     @ObservedObject var viewModel: SearchViewModel
@@ -493,6 +524,7 @@ private struct QueueSheet: View {
                     }
                 }
             }
+            .accessibilityIdentifier("queueList")
             .navigationTitle("Queue")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -561,7 +593,20 @@ private struct AirPlayButton: UIViewRepresentable {
 extension View {
     /// Long-press menu shared by every song list.
     func songContextMenu(_ item: SearchItem, viewModel: SearchViewModel) -> some View {
-        contextMenu {
+        modifier(SongContextMenu(item: item, viewModel: viewModel))
+    }
+}
+
+/// Observes the library and downloads so the menu's Like / Download labels stay current
+/// (reading them once left stale labels, so a second tap could undo the first).
+private struct SongContextMenu: ViewModifier {
+    let item: SearchItem
+    let viewModel: SearchViewModel
+    @ObservedObject private var library = LibraryStore.shared
+    @ObservedObject private var downloads = DownloadManager.shared
+
+    func body(content: Content) -> some View {
+        content.contextMenu {
             Button {
                 viewModel.playNextInQueue(item)
             } label: {
@@ -574,23 +619,23 @@ extension View {
             }
             Divider()
             Button {
-                LibraryStore.shared.toggleLike(item)
+                library.toggleLike(item)
             } label: {
-                if LibraryStore.shared.isLiked(item.id) {
+                if library.isLiked(item.id) {
                     Label("Remove from Liked", systemImage: "heart.slash")
                 } else {
                     Label("Like", systemImage: "heart")
                 }
             }
-            if DownloadManager.shared.isDownloaded(item.id) {
+            if downloads.isDownloaded(item.id) {
                 Button(role: .destructive) {
-                    DownloadManager.shared.delete(item.id)
+                    downloads.delete(item.id)
                 } label: {
                     Label("Remove Download", systemImage: "trash")
                 }
-            } else {
+            } else if downloads.states[item.id] == nil {
                 Button {
-                    DownloadManager.shared.download(item)
+                    downloads.download(item)
                 } label: {
                     Label("Download", systemImage: "arrow.down.circle")
                 }

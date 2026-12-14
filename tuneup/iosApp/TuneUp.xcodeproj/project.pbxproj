@@ -16,6 +16,7 @@
 		11A11111222B333344445098 /* LibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11A11111222B333344444098 /* LibraryStore.swift */; };
 		11A11111222B333344445005 /* YouTubeIframePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11A11111222B333344444005 /* YouTubeIframePlayer.swift */; };
 		11A11111222B333344445095 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 11A11111222B333344444095 /* Assets.xcassets */; };
+		11A11111222B3333444C0003 /* TuneUpUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11A11111222B3333444C0001 /* TuneUpUITests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -29,10 +30,19 @@
 		11A11111222B333344444098 /* LibraryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryStore.swift; sourceTree = "<group>"; };
 		11A11111222B333344444005 /* YouTubeIframePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YouTubeIframePlayer.swift; sourceTree = "<group>"; };
 		11A11111222B333344444095 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		11A11111222B3333444C0001 /* TuneUpUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TuneUpUITests.swift; sourceTree = "<group>"; };
+		11A11111222B3333444C0002 /* TuneUpUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TuneUpUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		11A11111222B333344446001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		11A11111222B3333444C0005 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -46,6 +56,7 @@
 			isa = PBXGroup;
 			children = (
 				11A11111222B333344443002 /* TuneUp */,
+				11A11111222B3333444C000D /* TuneUpUITests */,
 				11A11111222B333344443003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -70,8 +81,17 @@
 			isa = PBXGroup;
 			children = (
 				11A11111222B333344444003 /* TuneUp.app */,
+				11A11111222B3333444C0002 /* TuneUpUITests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		11A11111222B3333444C000D /* TuneUpUITests */ = {
+			isa = PBXGroup;
+			children = (
+				11A11111222B3333444C0001 /* TuneUpUITests.swift */,
+			);
+			path = TuneUpUITests;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -95,6 +115,24 @@
 			productReference = 11A11111222B333344444003 /* TuneUp.app */;
 			productType = "com.apple.product-type.application";
 		};
+		11A11111222B3333444C0007 /* TuneUpUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 11A11111222B3333444C0008 /* Build configuration list for PBXNativeTarget "TuneUpUITests" */;
+			buildPhases = (
+				11A11111222B3333444C0004 /* Sources */,
+				11A11111222B3333444C0005 /* Frameworks */,
+				11A11111222B3333444C0006 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				11A11111222B3333444C000B /* PBXTargetDependency */,
+			);
+			name = TuneUpUITests;
+			productName = TuneUpUITests;
+			productReference = 11A11111222B3333444C0002 /* TuneUpUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -107,6 +145,10 @@
 				TargetAttributes = {
 					11A11111222B333344447001 = {
 						CreatedOnToolsVersion = 26.5;
+					};
+					11A11111222B3333444C0007 = {
+						CreatedOnToolsVersion = 26.5;
+						TestTargetID = 11A11111222B333344447001;
 					};
 				};
 			};
@@ -124,9 +166,28 @@
 			projectRoot = "";
 			targets = (
 				11A11111222B333344447001 /* TuneUp */,
+				11A11111222B3333444C0007 /* TuneUpUITests */,
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXContainerItemProxy section */
+		11A11111222B3333444C000C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 11A11111222B333344448001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 11A11111222B333344447001;
+			remoteInfo = TuneUp;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXTargetDependency section */
+		11A11111222B3333444C000B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 11A11111222B333344447001 /* TuneUp */;
+			targetProxy = 11A11111222B3333444C000C /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXResourcesBuildPhase section */
 		11A11111222B333344449002 /* Resources */ = {
@@ -134,6 +195,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				11A11111222B333344445095 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		11A11111222B3333444C0006 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -174,6 +242,14 @@
 				11A11111222B333344445097 /* NowPlayingView.swift in Sources */,
 				11A11111222B333344445098 /* LibraryStore.swift in Sources */,
 				11A11111222B333344445005 /* YouTubeIframePlayer.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		11A11111222B3333444C0004 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				11A11111222B3333444C0003 /* TuneUpUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -383,6 +459,40 @@
 			};
 			name = Release;
 		};
+		11A11111222B3333444C0009 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = BVMAV5DSNM;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sergelen.TuneUpUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = TuneUp;
+			};
+			name = Debug;
+		};
+		11A11111222B3333444C000A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = BVMAV5DSNM;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sergelen.TuneUpUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = TuneUp;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -400,6 +510,15 @@
 			buildConfigurations = (
 				11A11111222B33334444B003 /* Debug */,
 				11A11111222B33334444B004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		11A11111222B3333444C0008 /* Build configuration list for PBXNativeTarget "TuneUpUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				11A11111222B3333444C0009 /* Debug */,
+				11A11111222B3333444C000A /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

@@ -225,6 +225,15 @@ struct PlaybackInfoRow: View {
     }
 }
 
+/// Playback position, kept apart from SearchViewModel: it changes twice a second, and
+/// publishing it from the view model would redraw every screen (and blink open menus).
+/// Only the progress views observe this.
+@MainActor
+final class PlaybackClock: ObservableObject {
+    @Published fileprivate(set) var elapsed: Double = 0
+    @Published fileprivate(set) var duration: Double = 0
+}
+
 @MainActor
 final class SearchViewModel: ObservableObject {
     @Published var query: String = ""
@@ -237,7 +246,7 @@ final class SearchViewModel: ObservableObject {
     @Published var playbackErrorMessage: String?
     @Published var playerErrorMessage: String?
     @Published var playerStatusText: String?
-    @Published var playbackElapsedText: String = "0:00"
+    var playbackElapsedText: String = "0:00"
     @Published var isResolvingPlayback: Bool = false
     @Published var isPlaybackSheetPresented: Bool = false
     @Published var isPlaying: Bool = false
@@ -245,8 +254,19 @@ final class SearchViewModel: ObservableObject {
     /// Songs queued for playback; `queueIndex` points at the current one.
     @Published private(set) var queue: [SearchItem] = []
     @Published private(set) var queueIndex: Int?
-    @Published private(set) var elapsedSeconds: Double = 0
-    @Published private(set) var durationSeconds: Double = 0
+    let clock = PlaybackClock()
+    private(set) var elapsedSeconds: Double {
+        get { clock.elapsed }
+        set { if clock.elapsed != newValue { clock.elapsed = newValue } }
+    }
+    private(set) var durationSeconds: Double {
+        get { clock.duration }
+        set { if clock.duration != newValue { clock.duration = newValue } }
+    }
+    /// Seeks still running; while > 0, position ticks are ignored so the slider doesn't snap back.
+    private var activeSeeks = 0
+    /// The iframe player reports its old position briefly after a seek; ignore ticks until then.
+    private var ignoreIframeTicksUntil = Date.distantPast
     @Published var repeatMode: RepeatMode = .off
     @Published private(set) var isShuffled = false
     /// When the sleep timer will pause playback; `stopsAtEndOfSong` covers the "end of song" option.
@@ -272,6 +292,10 @@ final class SearchViewModel: ObservableObject {
     let iframePlayer = YouTubeIframePlayer()
     /// Position to seek to once the next item is ready (restored session).
     private var pendingResumeSeconds: Double?
+    /// The song `pendingResumeSeconds` belongs to; any other song starts from 0.
+    private var pendingResumeID: String?
+    /// Bumped per search so a slow, older response can't replace newer results.
+    private var searchGeneration = 0
     private var lastSessionSave = Date.distantPast
     private let searchService = SearchService()
     private let playbackService = PlaybackResolverService()
@@ -481,8 +505,14 @@ final class SearchViewModel: ObservableObject {
     private func loadAndPlay(_ item: SearchItem) {
         NSLog("[TuneUpQueue] play index=\(queueIndex ?? -1)/\(queue.count) id=\(item.id) title=\(item.title)")
         LibraryStore.shared.recordPlay(item)
-        elapsedSeconds = pendingResumeSeconds ?? 0
         durationSeconds = Self.parseDurationSeconds(item.duration) ?? 0
+        // The restored position only applies to the restored song, and never past its end.
+        if pendingResumeID != item.id
+            || (durationSeconds > 0 && (pendingResumeSeconds ?? 0) > durationSeconds - 2) {
+            pendingResumeSeconds = nil
+        }
+        pendingResumeID = nil
+        elapsedSeconds = pendingResumeSeconds ?? 0
         resolvePlayback(for: item)
         saveSession(force: true)
     }
@@ -499,6 +529,7 @@ final class SearchViewModel: ObservableObject {
         durationSeconds = Self.parseDurationSeconds(item.duration) ?? 0
         playbackElapsedText = Self.formatPlaybackTime(session.position)
         pendingResumeSeconds = session.position > 1 ? session.position : nil
+        pendingResumeID = item.id
         playerStatusText = "Paused"
     }
 
@@ -516,6 +547,8 @@ final class SearchViewModel: ObservableObject {
     func search() {
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedQuery.isEmpty else {
+            searchGeneration += 1
+            isLoading = false
             items = []
             errorMessage = nil
             hasSearched = false
@@ -525,19 +558,23 @@ final class SearchViewModel: ObservableObject {
         isLoading = true
         errorMessage = nil
         hasSearched = true
+        searchGeneration += 1
+        let generation = searchGeneration
 
         searchService.search(
             query: trimmedQuery,
             onSuccess: { [weak self] result in
                 Task { @MainActor in
-                    self?.items = result.items
-                    self?.isLoading = false
+                    guard let self, generation == self.searchGeneration else { return }
+                    self.items = result.items
+                    self.isLoading = false
                 }
             },
             onFailure: { [weak self] message in
                 Task { @MainActor in
-                    self?.errorMessage = message
-                    self?.isLoading = false
+                    guard let self, generation == self.searchGeneration else { return }
+                    self.errorMessage = message
+                    self.isLoading = false
                 }
             }
         )
@@ -578,7 +615,9 @@ final class SearchViewModel: ObservableObject {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 guard let self else { return }
                 guard self.isIframeActive else { continue }
-                self.elapsedSeconds = self.iframePlayer.currentTime
+                if Date() >= self.ignoreIframeTicksUntil {
+                    self.elapsedSeconds = self.iframePlayer.currentTime
+                }
                 if self.iframePlayer.duration > 0 { self.durationSeconds = self.iframePlayer.duration }
                 self.saveSession()
                 self.playbackElapsedText = Self.formatPlaybackTime(self.iframePlayer.currentTime)
@@ -1097,11 +1136,23 @@ final class SearchViewModel: ObservableObject {
         elapsedSeconds = target
         if let player {
             let time = CMTime(seconds: target, preferredTimescale: 600)
-            player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-                Task { @MainActor in self?.updateNowPlayingPlaybackState() }
+            // Exact seeks on a local file are cheap; on a stream a little slack is much faster.
+            let isLocal = (player.currentItem?.asset as? AVURLAsset)?.url.isFileURL == true
+            let tolerance = isLocal ? CMTime.zero : CMTime(seconds: 0.5, preferredTimescale: 600)
+            activeSeeks += 1
+            player.seek(to: time, toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] finished in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.activeSeeks = max(0, self.activeSeeks - 1)
+                    if finished, self.activeSeeks == 0, let current = self.player?.currentTime().seconds, current.isFinite {
+                        self.elapsedSeconds = current
+                    }
+                    self.updateNowPlayingPlaybackState()
+                }
             }
             return
         }
+        ignoreIframeTicksUntil = Date().addingTimeInterval(1.5)
         iframePlayer.seek(to: target)
         updateNowPlayingPlaybackState()
     }
@@ -1396,6 +1447,7 @@ final class SearchViewModel: ObservableObject {
 
     private func clearPlayer(deactivateSession: Bool) {
         playbackStartGeneration += 1
+        activeSeeks = 0
         itemStatusObservation = nil
         timeControlStatusObservation = nil
         bufferEmptyObservation = nil
@@ -1481,7 +1533,7 @@ final class SearchViewModel: ObservableObject {
             #endif
             Task { @MainActor in
                 guard let self else { return }
-                if time.seconds.isFinite { self.elapsedSeconds = time.seconds }
+                if time.seconds.isFinite, self.activeSeeks == 0 { self.elapsedSeconds = time.seconds }
                 let duration = self.sanitizedPlayerDuration(self.player?.currentItem?.duration.seconds)
                 if duration > 0 { self.durationSeconds = duration }
                 self.saveSession()
