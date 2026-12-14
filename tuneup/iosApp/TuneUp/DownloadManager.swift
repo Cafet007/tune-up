@@ -1,0 +1,431 @@
+import Foundation
+import Shared
+import SwiftUI
+
+/// A song saved for offline playback. Stored in `Application Support/Downloads/index.json`;
+/// audio lives next to it as `<videoId>.m4a`, artwork as `<videoId>.jpg`.
+struct DownloadedSong: Codable, Identifiable, Equatable {
+    let id: String
+    let title: String
+    let artists: String
+    let album: String?
+    let duration: String?
+    let thumbnailUrl: String?
+    let byteCount: Int64
+    let downloadedAt: Date
+
+    var subtitle: String {
+        [artists, album, duration]
+            .compactMap { $0?.isEmpty == false ? $0 : nil }
+            .joined(separator: " • ")
+    }
+
+    var searchItem: SearchItem {
+        SearchItem(
+            id: id,
+            title: title,
+            artists: artists,
+            album: album,
+            duration: duration,
+            thumbnailUrl: thumbnailUrl,
+            explicit: false
+        )
+    }
+}
+
+enum DownloadState: Equatable {
+    case downloading(progress: Double)
+    case failed(message: String)
+}
+
+enum DownloadError: LocalizedError {
+    case resolve(String)
+    case invalidURL
+    case http(Int)
+    case incomplete(expected: Int64, received: Int64)
+
+    var errorDescription: String? {
+        switch self {
+        case .resolve(let message): return message
+        case .invalidURL: return "Invalid audio URL"
+        case .http(let code): return "Download failed (HTTP \(code))"
+        case .incomplete(let expected, let received): return "Download incomplete (\(received) of \(expected) bytes)"
+        }
+    }
+}
+
+@MainActor
+final class DownloadManager: ObservableObject {
+    static let shared = DownloadManager()
+
+    /// Completed downloads, newest first.
+    @Published private(set) var songs: [DownloadedSong] = []
+    /// In-progress or failed downloads, keyed by video id.
+    @Published private(set) var states: [String: DownloadState] = [:]
+
+    private let resolver = PlaybackResolverService()
+    private var tasks: [String: Task<Void, Never>] = [:]
+    private let directory: URL
+
+    private static let chunkSize: Int64 = 1 << 20
+    private static let maxAttemptsPerChunk = 3
+
+    private init() {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        var directory = base.appendingPathComponent("Downloads", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // Re-downloadable content: keep it out of iCloud backups.
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? directory.setResourceValues(values)
+        self.directory = directory
+        loadIndex()
+    }
+
+    // MARK: - Queries
+
+    func isDownloaded(_ id: String) -> Bool {
+        songs.contains { $0.id == id }
+    }
+
+    /// Local audio file for a downloaded song, if it's still on disk.
+    func localAudioURL(for id: String) -> URL? {
+        guard isDownloaded(id) else { return nil }
+        let url = audioURL(for: id)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    func localArtworkURL(for id: String) -> URL? {
+        let url = artworkURL(for: id)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    var totalBytes: Int64 {
+        songs.reduce(0) { $0 + $1.byteCount }
+    }
+
+    // MARK: - Actions
+
+    func download(_ item: SearchItem) {
+        let id = item.id
+        guard !isDownloaded(id), tasks[id] == nil else { return }
+        states[id] = .downloading(progress: 0)
+        NSLog("[TuneUpDownload] start id=\(id) title=\(item.title)")
+
+        tasks[id] = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await self.resolveAudio(videoId: id)
+                guard let url = URL(string: result.streamUrl) else { throw DownloadError.invalidURL }
+                let expected = result.contentLengthText.flatMap { Int64($0) }
+                let partURL = self.audioURL(for: id).appendingPathExtension("part")
+
+                let bytes = try await Self.fetch(
+                    url: url,
+                    userAgent: result.streamUserAgent,
+                    expectedLength: expected,
+                    destination: partURL,
+                    onProgress: { progress in
+                        Task { @MainActor [weak self] in
+                            guard case .downloading = self?.states[id] else { return }
+                            self?.states[id] = .downloading(progress: progress)
+                        }
+                    }
+                )
+
+                let finalURL = self.audioURL(for: id)
+                try? FileManager.default.removeItem(at: finalURL)
+                try FileManager.default.moveItem(at: partURL, to: finalURL)
+                await self.saveArtwork(from: item.thumbnailUrl, id: id)
+
+                let song = DownloadedSong(
+                    id: id,
+                    title: item.title,
+                    artists: item.artists,
+                    album: item.album,
+                    duration: item.duration,
+                    thumbnailUrl: item.thumbnailUrl,
+                    byteCount: bytes,
+                    downloadedAt: Date()
+                )
+                self.songs.removeAll { $0.id == id }
+                self.songs.insert(song, at: 0)
+                self.states[id] = nil
+                self.saveIndex()
+                NSLog("[TuneUpDownload] done id=\(id) bytes=\(bytes) client=\(result.sourceClient) mime=\(result.mimeType)")
+            } catch is CancellationError {
+                try? FileManager.default.removeItem(at: self.audioURL(for: id).appendingPathExtension("part"))
+                self.states[id] = nil
+                NSLog("[TuneUpDownload] cancelled id=\(id)")
+            } catch {
+                try? FileManager.default.removeItem(at: self.audioURL(for: id).appendingPathExtension("part"))
+                self.states[id] = .failed(message: error.localizedDescription)
+                NSLog("[TuneUpDownload] failed id=\(id): \(error.localizedDescription)")
+            }
+            self.tasks[id] = nil
+        }
+    }
+
+    func cancel(_ id: String) {
+        tasks[id]?.cancel()
+    }
+
+    func delete(_ id: String) {
+        cancel(id)
+        try? FileManager.default.removeItem(at: audioURL(for: id))
+        try? FileManager.default.removeItem(at: artworkURL(for: id))
+        songs.removeAll { $0.id == id }
+        states[id] = nil
+        saveIndex()
+    }
+
+    // MARK: - Resolve + fetch
+
+    private func resolveAudio(videoId: String) async throws -> PlaybackResolveResult {
+        let resolver = self.resolver
+        return try await withCheckedThrowingContinuation { continuation in
+            resolver.resolveDownload(
+                videoId: videoId,
+                onSuccess: { continuation.resume(returning: $0) },
+                onFailure: { continuation.resume(throwing: DownloadError.resolve($0)) },
+                onLog: { NSLog("[TuneUpDownload] \($0)") }
+            )
+        }
+    }
+
+    /// Sequential 1 MB Range requests written straight to disk. Returns bytes written.
+    nonisolated private static func fetch(
+        url: URL,
+        userAgent: String,
+        expectedLength: Int64?,
+        destination: URL,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> Int64 {
+        FileManager.default.createFile(atPath: destination.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: destination)
+        defer { try? handle.close() }
+
+        var offset: Int64 = 0
+        var total = expectedLength
+
+        while total == nil || offset < total! {
+            try Task.checkCancellation()
+            let end = offset + chunkSize - 1
+            var request = URLRequest(url: url)
+            request.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
+            request.setValue("*/*", forHTTPHeaderField: "Accept")
+            if !userAgent.isEmpty {
+                request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+            }
+
+            let (data, http) = try await fetchChunk(request)
+            if total == nil, let contentRange = http.value(forHTTPHeaderField: "Content-Range"),
+               let slash = contentRange.lastIndex(of: "/") {
+                total = Int64(contentRange[contentRange.index(after: slash)...])
+            }
+            if data.isEmpty { break }
+            try handle.write(contentsOf: data)
+            offset += Int64(data.count)
+            if let total, total > 0 {
+                onProgress(min(1, Double(offset) / Double(total)))
+            }
+            // A 200 means the server ignored Range and sent the whole file.
+            if http.statusCode == 200 { break }
+        }
+
+        if let total, offset != total {
+            throw DownloadError.incomplete(expected: total, received: offset)
+        }
+        return offset
+    }
+
+    nonisolated private static func fetchChunk(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        var lastError: Error = DownloadError.http(0)
+        for attempt in 1...maxAttemptsPerChunk {
+            try Task.checkCancellation()
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard let http = response as? HTTPURLResponse else { throw DownloadError.http(0) }
+                guard http.statusCode == 206 || http.statusCode == 200 else { throw DownloadError.http(http.statusCode) }
+                return (data, http)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                lastError = error
+                if attempt < maxAttemptsPerChunk {
+                    try await Task.sleep(for: .milliseconds(500 * attempt))
+                }
+            }
+        }
+        throw lastError
+    }
+
+    private func saveArtwork(from urlString: String?, id: String) async {
+        guard let urlString, let url = URL(string: urlString) else { return }
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            guard UIImage(data: data) != nil else { return }
+            try data.write(to: artworkURL(for: id), options: .atomic)
+        } catch {
+            // Artwork is best-effort.
+        }
+    }
+
+    // MARK: - Storage
+
+    private func audioURL(for id: String) -> URL {
+        directory.appendingPathComponent("\(id).m4a")
+    }
+
+    private func artworkURL(for id: String) -> URL {
+        directory.appendingPathComponent("\(id).jpg")
+    }
+
+    private var indexURL: URL {
+        directory.appendingPathComponent("index.json")
+    }
+
+    private func loadIndex() {
+        guard let data = try? Data(contentsOf: indexURL),
+              let decoded = try? JSONDecoder().decode([DownloadedSong].self, from: data) else { return }
+        // Drop entries whose audio file has gone missing.
+        songs = decoded.filter { FileManager.default.fileExists(atPath: audioURL(for: $0.id).path) }
+    }
+
+    private func saveIndex() {
+        do {
+            let data = try JSONEncoder().encode(songs)
+            try data.write(to: indexURL, options: .atomic)
+        } catch {
+            NSLog("[TuneUpDownload] index save failed: \(error.localizedDescription)")
+        }
+    }
+}
+
+// MARK: - UI
+
+/// Trailing button on a search row: download / progress (tap to cancel) / done / retry.
+struct DownloadButton: View {
+    let item: SearchItem
+    @ObservedObject private var manager = DownloadManager.shared
+
+    var body: some View {
+        Group {
+            if manager.isDownloaded(item.id) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .accessibilityLabel("Downloaded")
+            } else {
+                switch manager.states[item.id] {
+                case .downloading(let progress):
+                    Button {
+                        manager.cancel(item.id)
+                    } label: {
+                        ZStack {
+                            Circle().stroke(.quaternary, lineWidth: 3)
+                            Circle()
+                                .trim(from: 0, to: max(0.02, progress))
+                                .stroke(.tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                            Image(systemName: "stop.fill").font(.system(size: 8))
+                        }
+                        .frame(width: 22, height: 22)
+                    }
+                    .accessibilityLabel("Cancel download")
+                case .failed:
+                    Button {
+                        manager.download(item)
+                    } label: {
+                        Image(systemName: "exclamationmark.arrow.circlepath")
+                            .foregroundStyle(.orange)
+                    }
+                    .accessibilityLabel("Retry download")
+                case nil:
+                    Button {
+                        manager.download(item)
+                    } label: {
+                        Image(systemName: "arrow.down.circle")
+                    }
+                    .accessibilityLabel("Download")
+                }
+            }
+        }
+        .font(.title3)
+        .buttonStyle(.borderless)
+        .frame(width: 32, height: 32)
+    }
+}
+
+/// Offline library: downloaded songs, tap to play, swipe to delete.
+struct DownloadsListView: View {
+    let onPlay: (SearchItem) -> Void
+    @ObservedObject private var manager = DownloadManager.shared
+
+    var body: some View {
+        if manager.songs.isEmpty {
+            ContentUnavailableView(
+                "No Downloads",
+                systemImage: "arrow.down.circle",
+                description: Text("Tap the download button next to a song to save it for offline listening.")
+            )
+        } else {
+            List {
+                Section {
+                    ForEach(manager.songs) { song in
+                        Button {
+                            onPlay(song.searchItem)
+                        } label: {
+                            HStack(spacing: 12) {
+                                DownloadedArtwork(song: song)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(song.title)
+                                        .font(.headline)
+                                        .lineLimit(2)
+                                    if !song.subtitle.isEmpty {
+                                        Text(song.subtitle)
+                                            .font(.subheadline)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                Spacer(minLength: 8)
+                            }
+                            .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .onDelete { offsets in
+                        for id in offsets.map({ manager.songs[$0].id }) {
+                            manager.delete(id)
+                        }
+                    }
+                } footer: {
+                    Text("\(manager.songs.count == 1 ? "1 song" : "\(manager.songs.count) songs") • \(ByteCountFormatter.string(fromByteCount: manager.totalBytes, countStyle: .file))")
+                }
+            }
+            .listStyle(.plain)
+        }
+    }
+}
+
+private struct DownloadedArtwork: View {
+    let song: DownloadedSong
+
+    var body: some View {
+        Group {
+            if let url = DownloadManager.shared.localArtworkURL(for: song.id),
+               let image = UIImage(contentsOfFile: url.path) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                ZStack {
+                    Rectangle().fill(.quaternary)
+                    Image(systemName: "music.note").foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(width: 56, height: 56)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
