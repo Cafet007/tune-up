@@ -361,6 +361,10 @@ struct PlaylistDetailView: View {
             .controlSize(.large)
             .disabled(playlist.songs.isEmpty)
             .padding(.top, 6)
+
+            if !playlist.songs.isEmpty {
+                PlaylistDownloadButton(items: playlist.items)
+            }
         }
         .frame(maxWidth: .infinity)
     }
@@ -375,8 +379,12 @@ struct PlaylistDetailView: View {
     }
 
     private func play(_ playlist: Playlist, shuffled: Bool) {
-        let items = shuffled ? playlist.items.shuffled() : playlist.items
-        if let first = items.first { viewModel.play(first, from: items) }
+        if shuffled {
+            // Turns on shuffle mode too, so Now Playing's shuffle button matches.
+            viewModel.playShuffled(playlist.items)
+        } else if let first = playlist.items.first {
+            viewModel.play(first, from: playlist.items)
+        }
     }
 
     private func refresh(_ playlist: Playlist) {
@@ -390,6 +398,82 @@ struct PlaylistDetailView: View {
                 refreshError = error.localizedDescription
             }
             isRefreshing = false
+        }
+    }
+}
+
+/// Downloads the playlist's missing songs. Songs already saved (from any playlist, search or
+/// the library) or already downloading are skipped, so only what's missing is fetched.
+private struct PlaylistDownloadButton: View {
+    let items: [SearchItem]
+    @ObservedObject private var downloads = DownloadManager.shared
+
+    var body: some View {
+        let ids = Array(Set(items.map(\.id)))
+        let saved = Set(downloads.songs.map(\.id))
+        let total = ids.count
+        let done = ids.filter { saved.contains($0) }.count
+        let active = ids.filter { !saved.contains($0) && downloads.isInProgress($0) }
+        let failed = ids.filter { id in
+            if case .failed = downloads.states[id] { return true }
+            return false
+        }.count
+
+        Group {
+            if done == total {
+                Label("Downloaded", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.green)
+                    .frame(maxWidth: .infinity, minHeight: 36)
+                    .accessibilityIdentifier("playlistDownloaded")
+            } else if !active.isEmpty {
+                Button {
+                    for id in active { downloads.cancel(id) }
+                } label: {
+                    VStack(spacing: 6) {
+                        HStack {
+                            Text("Downloading \(done) of \(total)")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text("Stop")
+                                .font(.subheadline)
+                                .foregroundStyle(.red)
+                        }
+                        ProgressView(value: progress(ids: ids, saved: saved), total: Double(total))
+                            .tint(.accentColor)
+                    }
+                    .padding(.vertical, 4)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("playlistDownloading")
+                .accessibilityLabel("Downloading \(done) of \(total). Stop")
+            } else {
+                Button {
+                    downloads.downloadAll(items)
+                } label: {
+                    Label(
+                        failed > 0
+                            ? "Retry \(total - done) Downloads"
+                            : (done == 0 ? "Download All · \(total) songs" : "Download \(total - done) Remaining"),
+                        systemImage: "arrow.down.circle"
+                    )
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .font(.subheadline.weight(.semibold))
+                .accessibilityIdentifier("playlistDownloadAll")
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    /// Finished songs count fully, in-flight ones by their own progress.
+    private func progress(ids: [String], saved: Set<String>) -> Double {
+        ids.reduce(0) { sum, id in
+            if saved.contains(id) { return sum + 1 }
+            if case .downloading(let value) = downloads.states[id] { return sum + value }
+            return sum
         }
     }
 }

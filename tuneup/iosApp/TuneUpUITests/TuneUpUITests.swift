@@ -333,6 +333,37 @@ final class TuneUpPlaylistUITests: XCTestCase {
         app.launch()
     }
 
+    /// Download All must skip songs already saved and fetch only the rest.
+    func testDownloadAllSkipsSavedSongsAndFinishes() {
+        app.terminate()
+        app.launchEnvironment["TUNEUP_IMPORT_PLAYLIST"] = mixLink
+        app.launch()
+        let list = app.collectionViews["playlistSongs"]
+        XCTAssertTrue(list.waitForExistence(timeout: 40), "imported playlist didn't open")
+        let downloadAll = app.buttons["playlistDownloadAll"]
+        XCTAssertTrue(downloadAll.waitForExistence(timeout: 10), "no Download All button")
+        XCTAssertTrue(downloadAll.label.hasPrefix("Download All"), "fresh playlist label: \(downloadAll.label)")
+        let total = Int(downloadAll.label.components(separatedBy: CharacterSet.decimalDigits.inverted)
+            .first { !$0.isEmpty } ?? "") ?? 0
+        XCTAssertGreaterThan(total, 1)
+
+        // Save one song on its own first (its row's download button).
+        list.buttons.matching(identifier: "arrow.down.circle").firstMatch.tap()
+        let remainingLabel = "Download \(total - 1) Remaining"
+        let deadline = Date().addingTimeInterval(60)
+        while downloadAll.label != remainingLabel {
+            XCTAssertLessThan(Date(), deadline, "single download didn't finish (label: \(downloadAll.label))")
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+
+        downloadAll.tap()
+        XCTAssertTrue(app.buttons["playlistDownloading"].waitForExistence(timeout: 10), "no progress shown")
+        XCTAssertTrue(
+            app.descendants(matching: .any)["playlistDownloaded"].waitForExistence(timeout: 300),
+            "playlist download didn't finish"
+        )
+    }
+
     private func openPlaylists() {
         app.buttons["Library"].firstMatch.tap()
         let segment = app.buttons["Playlists"]
@@ -439,8 +470,10 @@ final class TuneUpPlaylistUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["25 songs"].exists || app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '25 songs'")).count > 0,
                       "expected the mix's 25 songs")
 
-        // Tap the second song: it plays with the playlist queued.
-        let row = songs.element(boundBy: 2)
+        // Tap the first song (cell 0 is the header): it plays with the playlist queued.
+        // Lower rows can sit under the mini player now that the header has Download All.
+        let row = songs.element(boundBy: 1)
+        XCTAssertTrue(row.isHittable, "first song row not on screen")
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
         let mini = app.buttons["miniPlayer"]
         XCTAssertTrue(mini.waitForExistence(timeout: 10), "mini player didn't appear")

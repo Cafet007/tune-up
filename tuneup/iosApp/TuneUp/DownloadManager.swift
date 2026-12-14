@@ -69,6 +69,11 @@ final class DownloadManager: ObservableObject {
 
     private let resolver = PlaybackResolverService()
     private var tasks: [String: Task<Void, Never>] = [:]
+    /// Songs waiting for a free download slot, oldest first.
+    private var waiting: [SearchItem] = []
+    /// A playlist download is many songs; a few at a time keeps each one fast and avoids
+    /// hammering YouTube.
+    private static let maxConcurrentDownloads = 3
     private let directory: URL
 
     private static let chunkSize: Int64 = 1 << 20
@@ -110,10 +115,48 @@ final class DownloadManager: ObservableObject {
 
     // MARK: - Actions
 
+    /// True while a song is downloading or waiting its turn in the download queue.
+    func isInProgress(_ id: String) -> Bool {
+        if case .downloading = states[id] { return true }
+        return false
+    }
+
     func download(_ item: SearchItem) {
         let id = item.id
-        guard !isDownloaded(id), tasks[id] == nil else { return }
+        guard !isDownloaded(id), tasks[id] == nil, !waiting.contains(where: { $0.id == id }) else { return }
+        // Queued songs show as "downloading at 0%" until a slot frees up.
         states[id] = .downloading(progress: 0)
+        if tasks.count >= Self.maxConcurrentDownloads {
+            waiting.append(item)
+            NSLog("[TuneUpDownload] queued id=\(id) waiting=\(waiting.count)")
+            return
+        }
+        start(item)
+    }
+
+    /// Downloads every song in `items` that isn't saved yet. Songs already downloaded or
+    /// already downloading are skipped; failed ones are retried. Returns how many were added.
+    @discardableResult
+    func downloadAll(_ items: [SearchItem]) -> Int {
+        var seen = Set<String>()
+        var added = 0
+        for item in items where seen.insert(item.id).inserted {
+            if isDownloaded(item.id) || isInProgress(item.id) { continue }
+            download(item)
+            added += 1
+        }
+        NSLog("[TuneUpDownload] downloadAll requested=\(items.count) added=\(added)")
+        return added
+    }
+
+    private func startWaitingDownloads() {
+        while tasks.count < Self.maxConcurrentDownloads, !waiting.isEmpty {
+            start(waiting.removeFirst())
+        }
+    }
+
+    private func start(_ item: SearchItem) {
+        let id = item.id
         NSLog("[TuneUpDownload] start id=\(id) title=\(item.title)")
 
         tasks[id] = Task { [weak self] in
@@ -170,10 +213,16 @@ final class DownloadManager: ObservableObject {
                 NSLog("[TuneUpDownload] failed id=\(id): \(error.localizedDescription)")
             }
             self.tasks[id] = nil
+            self.startWaitingDownloads()
         }
     }
 
     func cancel(_ id: String) {
+        if let index = waiting.firstIndex(where: { $0.id == id }) {
+            waiting.remove(at: index)
+            states[id] = nil
+            return
+        }
         tasks[id]?.cancel()
     }
 
