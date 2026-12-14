@@ -8,6 +8,10 @@ struct LibraryView: View {
     @ObservedObject private var playlists = PlaylistStore.shared
     @State private var section: Section = .liked
     @State private var confirmClearHistory = false
+    /// Recent's row order, frozen while the list is on screen. Playing a song moves it to the
+    /// top of history; re-sorting right away would shift rows under the user's finger. The
+    /// order refreshes when the tab or section is reopened, or on pull-to-refresh.
+    @State private var recentOrder: [String]?
 
     enum Section: String, CaseIterable, Identifiable {
         case liked = "Liked"
@@ -39,11 +43,12 @@ struct LibraryView: View {
                     PlaylistsListView(viewModel: viewModel)
                 case .recent:
                     songList(
-                        library.recent.map(\.searchItem),
+                        recentItems,
                         empty: ("No History", "clock", "Songs you play will show up here."),
                         onDelete: { item in library.removeFromHistory(item.id) },
                         deleteLabel: "Remove"
                     )
+                    .refreshable { refreshRecentOrder() }
                 case .downloads:
                     DownloadsListView { item in
                         viewModel.play(item, from: downloads.songs.map(\.searchItem))
@@ -60,8 +65,7 @@ struct LibraryView: View {
                 if section != .downloads, !currentItems.isEmpty {
                     ToolbarItem(placement: .topBarLeading) {
                         Button {
-                            let items = currentItems.shuffled()
-                            if let first = items.first { viewModel.play(first, from: items) }
+                            viewModel.playShuffled(currentItems)
                         } label: {
                             Label("Shuffle", systemImage: "shuffle")
                         }
@@ -74,14 +78,29 @@ struct LibraryView: View {
             .onChange(of: playlists.revealRequest) { _, id in
                 if id != nil { section = .playlists }
             }
+            .onAppear { refreshRecentOrder() }
+            .onChange(of: section) { refreshRecentOrder() }
         }
+    }
+
+    private func refreshRecentOrder() {
+        recentOrder = library.recent.map(\.id)
+    }
+
+    /// History in `recentOrder`; removals show at once, songs not in the snapshot go on top.
+    private var recentItems: [SearchItem] {
+        guard let recentOrder else { return library.recent.map(\.searchItem) }
+        let rank = Dictionary(recentOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        let added = library.recent.filter { rank[$0.id] == nil }
+        let known = library.recent.filter { rank[$0.id] != nil }.sorted { rank[$0.id]! < rank[$1.id]! }
+        return (added + known).map(\.searchItem)
     }
 
     private var currentItems: [SearchItem] {
         switch section {
         case .liked: return library.liked.map(\.searchItem)
         case .playlists: return []
-        case .recent: return library.recent.map(\.searchItem)
+        case .recent: return recentItems
         case .downloads: return downloads.songs.map(\.searchItem)
         }
     }
@@ -113,6 +132,7 @@ struct LibraryView: View {
                 }
             }
             .listStyle(.plain)
+            .accessibilityIdentifier("libraryList")
         }
     }
 }

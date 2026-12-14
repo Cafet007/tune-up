@@ -268,7 +268,11 @@ final class SearchViewModel: ObservableObject {
     @Published var isPlaying: Bool = false
     @Published var streamDebugText: String?
     /// Songs queued for playback; `queueIndex` points at the current one.
-    @Published private(set) var queue: [SearchItem] = []
+    @Published private(set) var queue: [SearchItem] = [] {
+        didSet { updateQueueEntryIDs(from: oldValue) }
+    }
+    /// One stable id per `queue` entry (a song can be queued twice), for list row identity.
+    private(set) var queueEntryIDs: [UUID] = []
     @Published private(set) var queueIndex: Int?
     let clock = PlaybackClock()
     private(set) var elapsedSeconds: Double {
@@ -344,6 +348,26 @@ final class SearchViewModel: ObservableObject {
         return queue[queueIndex]
     }
 
+    /// Carries entry ids across a queue change: entries that stay (or move) keep their id,
+    /// new ones get a fresh one. Diffing keeps every mutation site free of id bookkeeping.
+    private func updateQueueEntryIDs(from old: [SearchItem]) {
+        guard queueEntryIDs.count == old.count else {
+            queueEntryIDs = queue.map { _ in UUID() }
+            return
+        }
+        var ids = queueEntryIDs
+        var removedIDs: [String: [UUID]] = [:]
+        let diff = queue.difference(from: old) { $0.id == $1.id }
+        for case let .remove(offset, song, _) in diff.removals.reversed() {
+            removedIDs[song.id, default: []].append(ids.remove(at: offset))
+        }
+        for case let .insert(offset, song, _) in diff.insertions {
+            // A song removed and re-inserted (a move) keeps its id.
+            ids.insert(removedIDs[song.id]?.popLast() ?? UUID(), at: offset)
+        }
+        queueEntryIDs = ids
+    }
+
     var hasNext: Bool { (queueIndex ?? -1) + 1 < queue.count }
     var hasPrevious: Bool { (queueIndex ?? 0) > 0 }
 
@@ -358,9 +382,23 @@ final class SearchViewModel: ObservableObject {
         }
         if isShuffled {
             unshuffledQueue = queue
-            shuffleUpcoming()
+            // Shuffle the whole list after the tapped song; songs listed above it would
+            // otherwise sit behind the current position and never play.
+            if let index = queueIndex {
+                var rest = queue
+                rest.remove(at: index)
+                queue = [item] + rest.shuffled()
+                queueIndex = 0
+            }
         }
         loadAndPlay(item)
+    }
+
+    /// Plays `items` from a random song with shuffle mode on (Library's Shuffle button).
+    func playShuffled(_ items: [SearchItem]) {
+        guard let first = items.randomElement() else { return }
+        isShuffled = true
+        play(first, from: items)
     }
 
     func playNext() {
@@ -381,11 +419,10 @@ final class SearchViewModel: ObservableObject {
 
     /// Called when the current song finishes on its own (not when the user taps Next).
     private func handleTrackEnded() {
+        // Checked before repeat-one, so "End of Song" pauses instead of replaying.
         if stopsAtEndOfSong {
-            cancelSleepTimer()
             seek(to: 0)
-            pauseFromRemote()
-            playerStatusText = "Sleep timer"
+            sleepTimerFired()
             return
         }
         if repeatMode == .one {
@@ -438,10 +475,19 @@ final class SearchViewModel: ObservableObject {
         sleepTimerTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(end.timeIntervalSinceNow))
             guard !Task.isCancelled, let self else { return }
-            self.pauseFromRemote()
-            self.playerStatusText = "Sleep timer"
-            self.sleepTimerEnd = nil
+            self.sleepTimerFired()
         }
+    }
+
+    private func sleepTimerFired() {
+        cancelSleepTimer()
+        // A song still resolving would start playing after the pause; drop it (Play reloads it).
+        if isResolvingPlayback {
+            playbackStartGeneration += 1
+            isResolvingPlayback = false
+        }
+        pauseFromRemote()
+        playerStatusText = "Sleep timer"
     }
 
     func cancelSleepTimer() {
@@ -610,6 +656,12 @@ final class SearchViewModel: ObservableObject {
                 self.isPlaying = true
                 self.playerStatusText = "Playing audio"
                 self.playerErrorMessage = nil
+                // Restored position: AVPlayer applies it at .readyToPlay; the iframe can only
+                // seek once its video is playing.
+                if let resume = self.pendingResumeSeconds, self.isIframeActive {
+                    self.pendingResumeSeconds = nil
+                    self.seek(to: resume)
+                }
             case .paused:
                 self.isPlaying = false
                 self.playerStatusText = "Paused"
@@ -631,7 +683,8 @@ final class SearchViewModel: ObservableObject {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 guard let self else { return }
                 guard self.isIframeActive else { continue }
-                if Date() >= self.ignoreIframeTicksUntil {
+                // Until a restored position is applied, keep showing (and saving) it, not 0.
+                if Date() >= self.ignoreIframeTicksUntil, self.pendingResumeSeconds == nil {
                     self.elapsedSeconds = self.iframePlayer.currentTime
                 }
                 if self.iframePlayer.duration > 0 { self.durationSeconds = self.iframePlayer.duration }
@@ -749,6 +802,13 @@ final class SearchViewModel: ObservableObject {
         streamDebugText = nil
         isResolvingPlayback = true
         let generation = playbackStartGeneration
+        #if DEBUG
+        // Test hook: skip HLS so the iframe fallback can be exercised.
+        if ProcessInfo.processInfo.environment["TUNEUP_FORCE_IFRAME"] == "1" {
+            playUsingIframe(item: item)
+            return
+        }
+        #endif
 
         playbackService.resolveHls(
             videoId: item.id,
@@ -982,6 +1042,7 @@ final class SearchViewModel: ObservableObject {
         playbackResult = nil
         pendingResumeSeconds = nil
         isPlaybackSheetPresented = false
+        cancelSleepTimer()
         LibraryStore.shared.saveSession(queue: [], index: 0, position: 0)
         playerStatusText = "Stopped"
         playbackElapsedText = "0:00"

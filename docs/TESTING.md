@@ -38,6 +38,7 @@ without tapping. Pass them with the `SIMCTL_CHILD_` prefix:
 | `TUNEUP_OPEN_PLAYER=1` | Open Now Playing |
 | `TUNEUP_IMPORT_PLAYLIST=<link>` | Import a YouTube playlist and open it in Library → Playlists |
 | `TUNEUP_PLAYLIST_PLAY_INDEX=<n>` | With the above: play the playlist's n-th song (rest queued) |
+| `TUNEUP_FORCE_IFRAME=1` | Skip HLS and play through the iframe fallback |
 
 Example:
 

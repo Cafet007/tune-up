@@ -448,24 +448,32 @@ private struct MiniProgressBar: View {
 private struct Scrubber: View {
     let viewModel: SearchViewModel
     @ObservedObject var clock: PlaybackClock
-    @State private var scrubPosition: Double?
+    @StateObject private var drag = ScrubDrag()
 
     var body: some View {
         let known = clock.duration > 0
         let duration = max(clock.duration, 1)
-        let position = known ? (scrubPosition ?? min(clock.elapsed, duration)) : 0
+        let position = known ? (drag.position ?? min(clock.elapsed, duration)) : 0
         VStack(spacing: 6) {
             Slider(
                 value: Binding(
                     get: { position },
-                    set: { scrubPosition = $0 }
+                    set: { value in
+                        if drag.isActive {
+                            drag.position = value
+                        } else {
+                            viewModel.seek(to: value) // VoiceOver adjustments
+                        }
+                    }
                 ),
                 in: 0...duration,
                 onEditingChanged: { editing in
-                    if !editing, let target = scrubPosition {
+                    drag.isActive = editing
+                    if !editing, let target = drag.position {
+                        // seek() shows the target at once, so the slider doesn't snap back.
                         viewModel.seek(to: target)
-                        scrubPosition = nil
                     }
+                    drag.position = nil
                 }
             )
             .tint(.white)
@@ -484,6 +492,15 @@ private struct Scrubber: View {
     }
 }
 
+/// The scrubber's drag state. A reference type on purpose: with @State, writes made in
+/// the Slider's onEditingChanged were sometimes lost to a value set arriving in the same
+/// instant, leaving a held position that froze the displayed time.
+@MainActor
+private final class ScrubDrag: ObservableObject {
+    var isActive = false
+    @Published var position: Double?
+}
+
 /// Up Next: the current song, then the queue with drag-to-reorder and swipe-to-remove.
 private struct QueueSheet: View {
     @ObservedObject var viewModel: SearchViewModel
@@ -499,11 +516,13 @@ private struct QueueSheet: View {
                 let start = (viewModel.queueIndex ?? 0) + 1
                 Section {
                     if start < viewModel.queue.count {
-                        ForEach(Array(viewModel.queue.enumerated().dropFirst(start)), id: \.offset) { index, song in
+                        // Rows are keyed by queue entry id, not position, so delete/move animate
+                        // the right row; onMove/onDelete offsets are still relative to `start`.
+                        ForEach(upcoming(from: start)) { entry in
                             Button {
-                                viewModel.jump(to: index)
+                                viewModel.jump(to: entry.index)
                             } label: {
-                                SearchResultRow(item: song, showsDownloadButton: false, compact: true)
+                                SearchResultRow(item: entry.song, showsDownloadButton: false, compact: true)
                             }
                             .buttonStyle(.plain)
                         }
@@ -540,6 +559,19 @@ private struct QueueSheet: View {
                     EditButton()
                 }
             }
+        }
+    }
+
+    private struct Entry: Identifiable {
+        let id: UUID
+        let index: Int
+        let song: SearchItem
+    }
+
+    private func upcoming(from start: Int) -> [Entry] {
+        let ids = viewModel.queueEntryIDs
+        return viewModel.queue.indices.dropFirst(start).compactMap { index in
+            ids.indices.contains(index) ? Entry(id: ids[index], index: index, song: viewModel.queue[index]) : nil
         }
     }
 }
