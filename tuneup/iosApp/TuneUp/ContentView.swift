@@ -41,6 +41,13 @@ struct ContentView: View {
                 .opacity(0.001)
                 .allowsHitTesting(false)
         }
+        .onOpenURL { url in
+            // tuneup://now-playing, from tapping the Now Playing widget.
+            if url.scheme == TuneUpShared.nowPlayingURL.scheme, url.host == TuneUpShared.nowPlayingURL.host,
+               viewModel.selectedPlaybackItem != nil {
+                viewModel.isPlaybackSheetPresented = true
+            }
+        }
         .sheet(isPresented: $viewModel.isPlaybackSheetPresented) {
             NowPlayingView(viewModel: viewModel)
                 .presentationDragIndicator(.visible)
@@ -289,6 +296,8 @@ final class SearchViewModel: ObservableObject {
     private var ignoreIframeTicksUntil = Date.distantPast
     @Published var repeatMode: RepeatMode = .off
     @Published private(set) var isShuffled = false
+    /// Pause was pressed while the stream was still resolving; don't start it when ready.
+    @Published private(set) var pausedWhileLoading = false
     /// When the sleep timer will pause playback; `stopsAtEndOfSong` covers the "end of song" option.
     @Published private(set) var sleepTimerEnd: Date?
     @Published private(set) var stopsAtEndOfSong = false
@@ -502,6 +511,7 @@ final class SearchViewModel: ObservableObject {
         guard let queueIndex else { return }
         let start = queueIndex + 1
         queue.move(fromOffsets: IndexSet(offsets.map { $0 + start }), toOffset: destination + start)
+        NSLog("[TuneUpQueue] move \(Array(offsets)) -> \(destination); next: \(queue.dropFirst(start).prefix(3).map(\.title))")
         saveSession(force: true)
     }
 
@@ -564,12 +574,15 @@ final class SearchViewModel: ObservableObject {
     }
 
     /// Start the given item: offline file if downloaded, otherwise stream.
-    private func loadAndPlay(_ item: SearchItem) {
+    /// `resume` is true only for pressing Play on the restored session; choosing a song
+    /// (tap, next, previous, jump) always starts it from the beginning.
+    private func loadAndPlay(_ item: SearchItem, resume: Bool = false) {
         NSLog("[TuneUpQueue] play index=\(queueIndex ?? -1)/\(queue.count) id=\(item.id) title=\(item.title)")
         LibraryStore.shared.recordPlay(item)
+        pausedWhileLoading = false
         durationSeconds = Self.parseDurationSeconds(item.duration) ?? 0
         // The restored position only applies to the restored song, and never past its end.
-        if pendingResumeID != item.id
+        if !resume || pendingResumeID != item.id
             || (durationSeconds > 0 && (pendingResumeSeconds ?? 0) > durationSeconds - 2) {
             pendingResumeSeconds = nil
         }
@@ -728,7 +741,8 @@ final class SearchViewModel: ObservableObject {
         )
         playbackResult = synthetic
         updateNowPlayingMetadata(item: item, result: synthetic)
-        iframePlayer.loadVideo(videoId: item.id, autoplay: true)
+        iframePlayer.loadVideo(videoId: item.id, autoplay: !pausedWhileLoading)
+        pausedWhileLoading = false
         NSLog("[TuneUpIframe] loadVideo id=\(item.id)")
     }
 
@@ -1012,7 +1026,14 @@ final class SearchViewModel: ObservableObject {
     func togglePlayback() {
         // Nothing loaded yet (e.g. restored session after relaunch): start the current song.
         if player == nil && !isIframeActive && !isResolvingPlayback, let item = currentItem {
-            loadAndPlay(item)
+            loadAndPlay(item, resume: true)
+            return
+        }
+        // Still loading the stream: remember the choice and apply it once the player exists
+        // (before, the tap went to the idle iframe player and the song started anyway).
+        if isResolvingPlayback {
+            pausedWhileLoading.toggle()
+            playerStatusText = pausedWhileLoading ? "Paused" : "Loading"
             return
         }
         if let player {
@@ -1227,6 +1248,15 @@ final class SearchViewModel: ObservableObject {
                     self.updateNowPlayingPlaybackState()
                 }
             }
+            return
+        }
+        // Nothing playing yet (restored session, or the song is still loading): remember the
+        // spot and start there once the player is ready, instead of dropping the seek.
+        if !isIframeActive, let item = currentItem {
+            pendingResumeSeconds = target > 0.5 ? target : nil
+            if !isResolvingPlayback { pendingResumeID = item.id }
+            playbackElapsedText = Self.formatPlaybackTime(target)
+            saveSession(force: true)
             return
         }
         ignoreIframeTicksUntil = Date().addingTimeInterval(1.5)
@@ -1517,6 +1547,13 @@ final class SearchViewModel: ObservableObject {
         player.isMuted = false
         observePlayer(player, item: item)
         self.player = player
+        if pausedWhileLoading {
+            pausedWhileLoading = false
+            isPlaying = false
+            playerStatusText = "Paused"
+            updateNowPlayingPlaybackState()
+            return
+        }
         player.play()
         isPlaying = true
         playerStatusText = "Play requested"

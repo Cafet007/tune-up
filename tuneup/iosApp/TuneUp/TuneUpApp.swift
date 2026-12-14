@@ -16,6 +16,8 @@ struct TuneUpApp: App {
         // Anchor the audio session with a silent looping player so iOS keeps the
         // WKWebView's media playback alive across foreground/background transitions.
         SilentAudioAnchor.shared.start()
+        // Home/Lock Screen widget: mirror what's playing and run its buttons.
+        WidgetBridge.shared.start()
     }
 
     var body: some Scene {

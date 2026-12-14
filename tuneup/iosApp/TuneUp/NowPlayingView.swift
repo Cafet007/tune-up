@@ -34,7 +34,7 @@ struct MiniPlayerBar: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("miniPlayer")
 
-                    if viewModel.isResolvingPlayback {
+                    if viewModel.isResolvingPlayback && !viewModel.pausedWhileLoading {
                         ProgressView()
                             .frame(width: 36, height: 36)
                     } else {
@@ -297,7 +297,7 @@ struct NowPlayingView: View {
             Spacer()
             ZStack {
                 Circle().fill(.white)
-                if viewModel.isResolvingPlayback {
+                if viewModel.isResolvingPlayback && !viewModel.pausedWhileLoading {
                     ProgressView().tint(.black).controlSize(.large)
                 } else {
                     Image(systemName: viewModel.isPlaying ? "pause.fill" : "play.fill")
@@ -504,6 +504,7 @@ private final class ScrubDrag: ObservableObject {
 /// Up Next: the current song, then the queue with drag-to-reorder and swipe-to-remove.
 private struct QueueSheet: View {
     @ObservedObject var viewModel: SearchViewModel
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
@@ -519,12 +520,14 @@ private struct QueueSheet: View {
                         // Rows are keyed by queue entry id, not position, so delete/move animate
                         // the right row; onMove/onDelete offsets are still relative to `start`.
                         ForEach(upcoming(from: start)) { entry in
-                            Button {
-                                viewModel.jump(to: entry.index)
-                            } label: {
-                                SearchResultRow(item: entry.song, showsDownloadButton: false, compact: true)
-                            }
-                            .buttonStyle(.plain)
+                            // A tap gesture, not a Button: a List row Button could fire on a
+                            // swipe that ends at the bottom of the list and jump unexpectedly.
+                            SearchResultRow(item: entry.song, showsDownloadButton: false, compact: true)
+                                .contentShape(Rectangle())
+                                .onTapGesture { viewModel.jump(to: entry.index) }
+                                .accessibilityElement(children: .combine)
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityAction { viewModel.jump(to: entry.index) }
                         }
                         .onMove { viewModel.moveUpcoming(fromOffsets: $0, toOffset: $1) }
                         .onDelete { offsets in
@@ -555,8 +558,15 @@ private struct QueueSheet: View {
                         Button("Clear", role: .destructive) { viewModel.clearUpNext() }
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     EditButton()
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .accessibilityLabel("Close Queue")
+                    .accessibilityIdentifier("closeQueue")
                 }
             }
         }

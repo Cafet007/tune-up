@@ -19,14 +19,22 @@ internal object SearchParser {
         query: String,
         jsonText: String,
     ): SearchResult {
-        detectUnavailablePlainText(jsonText)
-
-        val root = json.parseToJsonElement(jsonText).objectOrNull()
-            ?: return SearchResult(query = query, items = emptyList())
-        detectUnavailableMessage(root)
+        val root = try {
+            json.parseToJsonElement(jsonText).objectOrNull()
+        } catch (error: Exception) {
+            // Not JSON: a region-block page is plain HTML/text.
+            detectUnavailablePlainText(jsonText)
+            throw error
+        } ?: return SearchResult(query = query, items = emptyList())
 
         // Try YouTube WEB structure first; fall back to YouTube Music structure.
         val items = parseWebStructure(root).ifEmpty { parseMusicStructure(root) }
+        // Only an empty result can be a region block: checking first made any song whose
+        // title says "not available in your country" turn the whole search into an error.
+        if (items.isEmpty()) {
+            detectUnavailablePlainText(jsonText)
+            detectUnavailableMessage(root)
+        }
         return SearchResult(query = query, items = items.distinctBy { it.id })
     }
 

@@ -162,23 +162,37 @@ final class DownloadManager: ObservableObject {
         tasks[id] = Task { [weak self] in
             guard let self else { return }
             do {
-                let result = try await self.resolveAudio(videoId: id)
-                guard let url = URL(string: result.streamUrl) else { throw DownloadError.invalidURL }
-                let expected = result.contentLengthText.flatMap { Int64($0) }
                 let partURL = self.audioURL(for: id).appendingPathExtension("part")
-
-                let bytes = try await Self.fetch(
-                    url: url,
-                    userAgent: result.streamUserAgent,
-                    expectedLength: expected,
-                    destination: partURL,
-                    onProgress: { progress in
-                        Task { @MainActor [weak self] in
-                            guard case .downloading = self?.states[id] else { return }
-                            self?.states[id] = .downloading(progress: progress)
-                        }
+                // One automatic retry with a fresh stream URL: a burst of downloads (Download
+                // All) occasionally hits a transient network or throttling error.
+                var attempt = 0
+                var fetched: (PlaybackResolveResult, Int64)?
+                while fetched == nil {
+                    do {
+                        let result = try await self.resolveAudio(videoId: id)
+                        guard let url = URL(string: result.streamUrl) else { throw DownloadError.invalidURL }
+                        let expected = result.contentLengthText.flatMap { Int64($0) }
+                        let bytes = try await Self.fetch(
+                            url: url,
+                            userAgent: result.streamUserAgent,
+                            expectedLength: expected,
+                            destination: partURL,
+                            onProgress: { progress in
+                                Task { @MainActor [weak self] in
+                                    guard case .downloading = self?.states[id] else { return }
+                                    self?.states[id] = .downloading(progress: progress)
+                                }
+                            }
+                        )
+                        fetched = (result, bytes)
+                    } catch where !(error is CancellationError) && attempt == 0 {
+                        attempt += 1
+                        NSLog("[TuneUpDownload] retrying id=\(id) after: \(error.localizedDescription)")
+                        try? FileManager.default.removeItem(at: partURL)
+                        try await Task.sleep(for: .seconds(2))
                     }
-                )
+                }
+                guard let (result, bytes) = fetched else { throw DownloadError.invalidURL }
 
                 let finalURL = self.audioURL(for: id)
                 try? FileManager.default.removeItem(at: finalURL)
