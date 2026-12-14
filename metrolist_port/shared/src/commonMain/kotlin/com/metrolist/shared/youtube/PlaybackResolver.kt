@@ -3,6 +3,7 @@ package com.metrolist.shared.youtube
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
@@ -55,6 +56,58 @@ class PlaybackResolverService {
                 onSuccess(client.resolve(trimmedVideoId, webContext, onLog))
             } catch (throwable: Throwable) {
                 onFailure(throwable.message ?: "Playback resolve failed")
+            }
+        }
+    }
+
+    /**
+     * Resolve an HLS manifest via the IOS InnerTube client. This is the primary playback
+     * path: AVPlayer plays it natively (including in the background) and it needs no
+     * PoToken or cipher work.
+     */
+    fun resolveHls(
+        videoId: String,
+        onSuccess: (PlaybackResolveResult) -> Unit,
+        onFailure: (String) -> Unit,
+        onLog: (String) -> Unit = {},
+    ) {
+        val trimmedVideoId = videoId.trim()
+        if (trimmedVideoId.isEmpty()) {
+            onFailure("Missing video id")
+            return
+        }
+
+        scope.launch {
+            try {
+                onSuccess(client.resolveHls(trimmedVideoId, onLog))
+            } catch (throwable: Throwable) {
+                onFailure(throwable.message ?: "HLS resolve failed")
+            }
+        }
+    }
+
+    /**
+     * Resolve a direct, downloadable audio file URL (best `audio/mp4`, usually itag 140
+     * AAC 128 kbps) via the VISIONOS client. These URLs aren't throttled, so the whole
+     * file can be fetched with sequential Range requests and saved as a playable .m4a.
+     */
+    fun resolveDownload(
+        videoId: String,
+        onSuccess: (PlaybackResolveResult) -> Unit,
+        onFailure: (String) -> Unit,
+        onLog: (String) -> Unit = {},
+    ) {
+        val trimmedVideoId = videoId.trim()
+        if (trimmedVideoId.isEmpty()) {
+            onFailure("Missing video id")
+            return
+        }
+
+        scope.launch {
+            try {
+                onSuccess(client.resolveDownload(trimmedVideoId, onLog))
+            } catch (throwable: Throwable) {
+                onFailure(throwable.message ?: "Download resolve failed")
             }
         }
     }
@@ -134,10 +187,93 @@ internal class YouTubeMusicPlaybackClient {
         )
     }
 
+    suspend fun resolveHls(
+        videoId: String,
+        onLog: (String) -> Unit = {},
+    ): PlaybackResolveResult {
+        val failures = mutableListOf<String>()
+        val visitorData = try {
+            visitorData()
+        } catch (throwable: Throwable) {
+            onLog("visitor data fetch failed: ${throwable.message}")
+            null
+        }
+
+        for (client in hlsClients) {
+            if (client.requiresVisitorData && visitorData == null) {
+                onLog("hls skip client=${client.displayName}: no visitor data")
+                continue
+            }
+            try {
+                onLog("hls trying client=${client.displayName}")
+                val body = fetchPlayerResponse(
+                    videoId = videoId,
+                    client = client,
+                    visitorData = visitorData.takeIf { client.requiresVisitorData },
+                )
+                val result = PlaybackParser.parseHls(
+                    videoId = videoId,
+                    jsonText = body,
+                    sourceClient = client.displayName,
+                    streamUserAgent = client.userAgent,
+                )
+                onLog("hls ✓ client=${client.displayName}")
+                return result
+            } catch (throwable: Throwable) {
+                val message = throwable.message ?: throwable::class.simpleName ?: "failed"
+                onLog("hls ✗ client=${client.displayName}: $message")
+                failures += "${client.displayName}: $message"
+            }
+        }
+
+        throw PlaybackResolveException(
+            failures.lastOrNull() ?: "HLS resolve failed for all clients",
+        )
+    }
+
+    suspend fun resolveDownload(
+        videoId: String,
+        onLog: (String) -> Unit = {},
+    ): PlaybackResolveResult {
+        val visitorData = visitorData()
+        onLog("download resolving via ${visionOsClient.displayName}")
+        val body = fetchPlayerResponse(
+            videoId = videoId,
+            client = visionOsClient,
+            visitorData = visitorData,
+        )
+        return PlaybackParser.parse(
+            videoId = videoId,
+            jsonText = body,
+            sourceClient = visionOsClient.displayName,
+            streamUserAgent = visionOsClient.userAgent,
+            requiresStreamPoToken = false,
+        )
+    }
+
+    private var cachedVisitorData: String? = null
+
+    /**
+     * Anonymous visitor ID from the youtube.com homepage config. Clients such as VISIONOS
+     * answer "Sign in to confirm you're not a bot" without one. Cached for the session.
+     */
+    private suspend fun visitorData(): String {
+        cachedVisitorData?.let { return it }
+        val html = httpClient.get(YouTubeMusicConfig.ORIGIN_YOUTUBE + "/") {
+            header("User-Agent", VISITOR_PAGE_USER_AGENT)
+            header("Accept-Language", "en-US,en;q=0.9")
+        }.bodyAsText()
+        val value = Regex("\"VISITOR_DATA\":\"([^\"]+)\"").find(html)?.groupValues?.get(1)
+            ?: throw PlaybackResolveException("VISITOR_DATA not found on youtube.com")
+        cachedVisitorData = value
+        return value
+    }
+
     private suspend fun fetchPlayerResponse(
         videoId: String,
         client: PlaybackClient,
         webContext: WebClientContext? = null,
+        visitorData: String? = webContext?.visitorData,
     ): String =
         httpClient.post("${client.apiBaseUrl}player") {
             contentType(ContentType.Application.Json)
@@ -153,12 +289,12 @@ internal class YouTubeMusicPlaybackClient {
                 header("X-Origin", origin)
             }
             client.referer?.let { header("Referer", it) }
-            webContext?.let { header("X-Goog-Visitor-Id", it.visitorData) }
+            visitorData?.let { header("X-Goog-Visitor-Id", it) }
             parameter("prettyPrint", false)
             setBody(
                 PlayerBody(
                     context = InnertubeContext(
-                        client = client.toContextClient(visitorData = webContext?.visitorData),
+                        client = client.toContextClient(visitorData = visitorData),
                     ),
                     videoId = videoId,
                     playbackContext = webContext?.let {
@@ -179,6 +315,32 @@ internal class YouTubeMusicPlaybackClient {
         httpClient.close()
     }
 }
+
+private const val VISITOR_PAGE_USER_AGENT =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
+
+/**
+ * yt-dlp's current default JS-less client (Dec 2026). With visitor data it returns an HLS
+ * manifest for videos where the IOS client returns none.
+ */
+private val visionOsClient = PlaybackClient(
+    displayName = "visionOS",
+    clientName = "VISIONOS",
+    clientVersion = "1.02",
+    clientId = "101",
+    userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+    osName = "visionOS",
+    osVersion = "26.5.23O471",
+    deviceMake = "Apple",
+    deviceModel = "RealityDevice17,1",
+    apiBaseUrl = YouTubeMusicConfig.API_URL_YOUTUBE_WEB,
+    sendUserAgentInContext = true,
+    requiresVisitorData = true,
+)
+
+/** Clients tried, in order, for an HLS manifest. */
+private val hlsClients: List<PlaybackClient>
+    get() = listOf(visionOsClient) + playbackClients.filter { it.clientName == "IOS" }
 
 private val playbackClients = listOf(
     PlaybackClient(
@@ -260,6 +422,8 @@ private data class PlaybackClient(
     val deviceModel: String? = null,
     val androidSdkVersion: String? = null,
     val useWebPoToken: Boolean = false,
+    val sendUserAgentInContext: Boolean = false,
+    val requiresVisitorData: Boolean = false,
 ) {
     fun toContextClient(visitorData: String? = null): InnertubeContext.Client =
         InnertubeContext.Client(
@@ -271,6 +435,7 @@ private data class PlaybackClient(
             deviceModel = deviceModel,
             androidSdkVersion = androidSdkVersion,
             visitorData = visitorData,
+            userAgent = userAgent.takeIf { sendUserAgentInContext },
         )
 }
 

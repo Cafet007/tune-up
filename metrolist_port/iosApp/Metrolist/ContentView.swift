@@ -8,6 +8,102 @@ import WebKit
 
 struct ContentView: View {
     @StateObject private var viewModel = SearchViewModel()
+    @State private var selectedTab: Tab = .search
+
+    enum Tab: Hashable {
+        case search, library, settings
+    }
+
+    var body: some View {
+        TabView(selection: $selectedTab) {
+            SearchScreen(viewModel: viewModel)
+                .safeAreaInset(edge: .bottom) { MiniPlayerBar(viewModel: viewModel) }
+                .tabItem { Label("Search", systemImage: "magnifyingglass") }
+                .tag(Tab.search)
+
+            LibraryView(viewModel: viewModel)
+                .safeAreaInset(edge: .bottom) { MiniPlayerBar(viewModel: viewModel) }
+                .tabItem { Label("Library", systemImage: "music.note.list") }
+                .tag(Tab.library)
+
+            SettingsView()
+                .safeAreaInset(edge: .bottom) { MiniPlayerBar(viewModel: viewModel) }
+                .tabItem { Label("Settings", systemImage: "gearshape") }
+                .tag(Tab.settings)
+        }
+        .background(alignment: .topLeading) {
+            // YouTube iframe WebView used as the last-resort playback fallback. It MUST be
+            // within the visible viewport (not offscreen) for WebKit to treat it as an
+            // active media player, so keep it tiny and nearly transparent.
+            YouTubeIframePlayerView(player: viewModel.iframePlayer)
+                .frame(width: 80, height: 60)
+                .opacity(0.001)
+                .allowsHitTesting(false)
+        }
+        .sheet(isPresented: $viewModel.isPlaybackSheetPresented) {
+            NowPlayingView(viewModel: viewModel)
+        }
+        #if DEBUG
+        .task {
+            await runDebugLaunchHooks()
+        }
+        #endif
+    }
+
+    #if DEBUG
+    /// Test hooks driven by launch environment (simctl: SIMCTL_CHILD_<NAME>=…):
+    /// - METROLIST_AUTOPLAY_QUERY=<query>: search and play the first result (queueing the rest).
+    /// - METROLIST_AUTODOWNLOAD=1: download the first result first, then play it offline.
+    /// - METROLIST_OPEN_TAB=library|settings, METROLIST_OPEN_PLAYER=1: navigate for screenshots.
+    @MainActor
+    private func runDebugLaunchHooks() async {
+        let env = ProcessInfo.processInfo.environment
+        switch env["METROLIST_OPEN_TAB"] {
+        case "library": selectedTab = .library
+        case "settings": selectedTab = .settings
+        default: break
+        }
+        if let query = env["METROLIST_AUTOPLAY_QUERY"], !query.isEmpty {
+            viewModel.query = query
+            viewModel.search()
+            var first: SearchItem?
+            for _ in 0..<60 where first == nil {
+                try? await Task.sleep(for: .milliseconds(500))
+                first = viewModel.items.first
+            }
+            guard let first else { return }
+            if env["METROLIST_AUTODOWNLOAD"] == "1" {
+                DownloadManager.shared.download(first)
+                for _ in 0..<240 where !DownloadManager.shared.isDownloaded(first.id) {
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
+            viewModel.play(first, from: viewModel.items)
+            if env["METROLIST_TEST_ADVANCE"] == "1" {
+                // Jump near the end so auto-advance to the next queued song can be observed.
+                for _ in 0..<60 where !(viewModel.isPlaying && viewModel.durationSeconds > 10) {
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+                try? await Task.sleep(for: .seconds(3))
+                NSLog("[MetrolistQueue] seeking near end of \(viewModel.currentItem?.title ?? "?")")
+                viewModel.seek(to: viewModel.durationSeconds - 4)
+            }
+        }
+        if env["METROLIST_TEST_RESUME"] == "1" {
+            // Press play on a restored session; position should continue from where it was saved.
+            try? await Task.sleep(for: .seconds(1))
+            viewModel.togglePlayback()
+        }
+        if env["METROLIST_OPEN_PLAYER"] == "1" {
+            try? await Task.sleep(for: .seconds(2))
+            viewModel.isPlaybackSheetPresented = true
+        }
+    }
+    #endif
+}
+
+private struct SearchScreen: View {
+    @ObservedObject var viewModel: SearchViewModel
 
     var body: some View {
         NavigationStack {
@@ -19,126 +115,79 @@ struct ContentView: View {
                 } else if viewModel.items.isEmpty && viewModel.hasSearched {
                     ContentUnavailableView("No Results", systemImage: "magnifyingglass", description: Text("Try a different song or artist."))
                 } else if viewModel.items.isEmpty {
-                    ContentUnavailableView("Search Songs", systemImage: "music.note.list")
+                    ContentUnavailableView("Search Songs", systemImage: "music.note.list", description: Text("Find a song or artist to start listening."))
                 } else {
                     List(viewModel.items, id: \.id) { item in
                         Button {
-                            viewModel.resolvePlayback(for: item)
+                            viewModel.play(item, from: viewModel.items)
                         } label: {
-                            SearchResultRow(item: item)
+                            SearchResultRow(item: item, isCurrent: viewModel.selectedPlaybackItem?.id == item.id)
                         }
                         .buttonStyle(.plain)
+                        .songContextMenu(item, viewModel: viewModel)
                     }
                     .listStyle(.plain)
                 }
             }
-            .navigationTitle("Metrolist")
-            .searchable(text: $viewModel.query, prompt: "Search songs")
+            .navigationTitle("Search")
+            .searchable(text: $viewModel.query, prompt: "Songs, artists")
             .onSubmit(of: .search) {
                 viewModel.search()
             }
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        viewModel.search()
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                    }
-                    .disabled(viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || viewModel.isLoading)
-                }
-            }
-            .background(alignment: .topLeading) {
-                // YouTube iframe WebView. MUST be within the visible viewport (not
-                // offscreen) for WebKit to register it as an "active" media player —
-                // otherwise audio is suspended the instant the app backgrounds.
-                // We keep it at ~50×30 with very low opacity so the user can't see it
-                // but WebKit treats it as a real video element.
-                YouTubeIframePlayerView(player: viewModel.iframePlayer)
-                    .frame(width: 80, height: 60)
-                    .opacity(0.001)
-                    .allowsHitTesting(false)
-            }
             .overlay(alignment: .bottom) {
-                VStack(spacing: 8) {
-                    if viewModel.isLoading && !viewModel.items.isEmpty {
-                        ProgressView()
-                            .padding(12)
-                            .background(.regularMaterial, in: Capsule())
-                    }
-
-                    if let item = viewModel.selectedPlaybackItem, viewModel.playbackResult != nil {
-                        MiniPlayerView(
-                            item: item,
-                            isPlaying: viewModel.isPlaying,
-                            onOpen: {
-                                viewModel.isPlaybackSheetPresented = true
-                            },
-                            onTogglePlayback: {
-                                viewModel.togglePlayback()
-                            },
-                            onStop: {
-                                viewModel.stopPlayback()
-                            }
-                        )
-                        .padding(.horizontal)
-                    }
+                if viewModel.isLoading && !viewModel.items.isEmpty {
+                    ProgressView()
+                        .padding(12)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.bottom, 12)
                 }
-                .padding(.bottom, 12)
-            }
-            .sheet(isPresented: $viewModel.isPlaybackSheetPresented) {
-                PlaybackResolveSheet(
-                    item: viewModel.selectedPlaybackItem,
-                    result: viewModel.playbackResult,
-                    errorMessage: viewModel.playbackErrorMessage,
-                    playerErrorMessage: viewModel.playerErrorMessage,
-                    playerStatusText: viewModel.playerStatusText,
-                    playbackElapsedText: viewModel.playbackElapsedText,
-                    streamDebugText: viewModel.streamDebugText,
-                    isResolving: viewModel.isResolvingPlayback,
-                    isPlaying: viewModel.isPlaying,
-                    onTogglePlayback: {
-                        viewModel.togglePlayback()
-                    },
-                    onStop: {
-                        viewModel.stopPlayback()
-                    },
-                    onPlayTestTone: {
-                        viewModel.playTestTone()
-                    }
-                )
-                .presentationDetents([.medium, .large])
             }
         }
     }
 }
 
-private struct SearchResultRow: View {
+struct SearchResultRow: View {
     let item: SearchItem
+    var isCurrent: Bool = false
+    var showsDownloadButton: Bool = true
+    var compact: Bool = false
 
     var body: some View {
         HStack(spacing: 12) {
-            ArtworkView(urlString: item.thumbnailUrl)
+            ArtworkView(urlString: item.thumbnailUrl, size: compact ? 44 : 56)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.title)
-                    .font(.headline)
+                    .font(compact ? .subheadline.weight(.semibold) : .headline)
+                    .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
                     .lineLimit(2)
 
                 if !item.subtitle.isEmpty {
                     Text(item.subtitle)
-                        .font(.subheadline)
+                        .font(compact ? .caption : .subheadline)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(compact ? 1 : 2)
                 }
             }
 
             Spacer(minLength: 8)
+
+            if isCurrent {
+                Image(systemName: "speaker.wave.2.fill")
+                    .foregroundStyle(Color.accentColor)
+                    .accessibilityLabel("Now playing")
+            }
+
+            if showsDownloadButton {
+                DownloadButton(item: item)
+            }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, compact ? 2 : 6)
+        .contentShape(Rectangle())
     }
 }
 
-private struct ArtworkView: View {
+struct ArtworkView: View {
     let urlString: String?
     var size: CGFloat = 56
 
@@ -156,181 +205,11 @@ private struct ArtworkView: View {
             }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: size > 100 ? 16 : 8, style: .continuous))
     }
 }
 
-private struct PlaybackResolveSheet: View {
-    let item: SearchItem?
-    let result: PlaybackResolveResult?
-    let errorMessage: String?
-    let playerErrorMessage: String?
-    let playerStatusText: String?
-    let playbackElapsedText: String
-    let streamDebugText: String?
-    let isResolving: Bool
-    let isPlaying: Bool
-    let onTogglePlayback: () -> Void
-    let onStop: () -> Void
-    let onPlayTestTone: () -> Void
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if let item {
-                    Section {
-                        SearchResultRow(item: item)
-                    }
-                }
-
-                Section {
-                    if isResolving {
-                        HStack(spacing: 12) {
-                            ProgressView()
-                            Text("Resolving stream")
-                        }
-                    } else if let result {
-                        Label(isPlaying ? "Playing" : "Stream resolved", systemImage: isPlaying ? "speaker.wave.2" : "checkmark.circle")
-                            .foregroundStyle(isPlaying ? .blue : .green)
-
-                        HStack(spacing: 12) {
-                            Button {
-                                onTogglePlayback()
-                            } label: {
-                                Label(isPlaying ? "Pause" : "Play", systemImage: isPlaying ? "pause.fill" : "play.fill")
-                            }
-                            .buttonStyle(.borderedProminent)
-
-                            Button {
-                                onStop()
-                            } label: {
-                                Label("Stop", systemImage: "stop.fill")
-                            }
-                            .buttonStyle(.bordered)
-                        }
-                        .padding(.vertical, 4)
-
-                        Button {
-                            onPlayTestTone()
-                        } label: {
-                            Label("Test Tone", systemImage: "waveform")
-                        }
-                        .buttonStyle(.bordered)
-
-                        if let playerErrorMessage {
-                            Label("Audio failed", systemImage: "speaker.slash")
-                                .foregroundStyle(.red)
-
-                            Text(playerErrorMessage)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        PlaybackInfoRow(label: "Format", value: result.mimeType)
-                        PlaybackInfoRow(label: "Bitrate", value: result.bitrateText)
-                        PlaybackInfoRow(label: "Client", value: result.sourceClient)
-                        PlaybackInfoRow(label: "Player", value: playerStatusText ?? "Starting")
-                        PlaybackInfoRow(label: "Elapsed", value: playbackElapsedText)
-
-                        if let duration = result.durationText {
-                            PlaybackInfoRow(label: "Duration", value: duration)
-                        }
-
-                        if let expiry = result.expiresInSecondsText {
-                            PlaybackInfoRow(label: "Expires", value: "\(expiry)s")
-                        }
-
-                        if let streamDebugText {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Stream debug")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Text(streamDebugText)
-                                    .font(.caption2)
-                                    .textSelection(.enabled)
-                                    .lineLimit(20)
-                            }
-                            .padding(.vertical, 4)
-                        }
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Stream URL")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Text(result.streamUrl)
-                                .font(.caption2)
-                                .textSelection(.enabled)
-                                .lineLimit(4)
-                        }
-                        .padding(.vertical, 4)
-                    } else if let errorMessage {
-                        Label("Playback blocked", systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
-
-                        Text(errorMessage)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .navigationTitle("Playback")
-            .navigationBarTitleDisplayMode(.inline)
-        }
-    }
-}
-
-private struct MiniPlayerView: View {
-    let item: SearchItem
-    let isPlaying: Bool
-    let onOpen: () -> Void
-    let onTogglePlayback: () -> Void
-    let onStop: () -> Void
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Button {
-                onOpen()
-            } label: {
-                HStack(spacing: 10) {
-                    ArtworkView(urlString: item.thumbnailUrl, size: 44)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-
-                        Text(isPlaying ? "Playing" : "Paused")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-
-            Spacer(minLength: 8)
-
-            Button {
-                onTogglePlayback()
-            } label: {
-                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                    .frame(width: 32, height: 32)
-            }
-            .buttonStyle(.borderedProminent)
-
-            Button {
-                onStop()
-            } label: {
-                Image(systemName: "stop.fill")
-                    .frame(width: 32, height: 32)
-            }
-            .buttonStyle(.bordered)
-        }
-        .padding(10)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .shadow(radius: 8, y: 4)
-    }
-}
-
-private struct PlaybackInfoRow: View {
+struct PlaybackInfoRow: View {
     let label: String
     let value: String
 
@@ -346,7 +225,7 @@ private struct PlaybackInfoRow: View {
 }
 
 @MainActor
-private final class SearchViewModel: ObservableObject {
+final class SearchViewModel: ObservableObject {
     @Published var query: String = ""
     @Published var items: [SearchItem] = []
     @Published var isLoading: Bool = false
@@ -362,8 +241,16 @@ private final class SearchViewModel: ObservableObject {
     @Published var isPlaybackSheetPresented: Bool = false
     @Published var isPlaying: Bool = false
     @Published var streamDebugText: String?
+    /// Songs queued for playback; `queueIndex` points at the current one.
+    @Published private(set) var queue: [SearchItem] = []
+    @Published private(set) var queueIndex: Int?
+    @Published private(set) var elapsedSeconds: Double = 0
+    @Published private(set) var durationSeconds: Double = 0
 
     let iframePlayer = YouTubeIframePlayer()
+    /// Position to seek to once the next item is ready (restored session).
+    private var pendingResumeSeconds: Double?
+    private var lastSessionSave = Date.distantPast
     private let searchService = SearchService()
     private let playbackService = PlaybackResolverService()
     private let poTokenService = YouTubePoTokenService()
@@ -383,6 +270,130 @@ private final class SearchViewModel: ObservableObject {
     private var streamingDataPoToken: String?
     private var iframeBound = false
     private var iframeTickTask: Task<Void, Never>?
+
+    init() {
+        restoreSession()
+    }
+
+    // MARK: - Queue
+
+    var currentItem: SearchItem? {
+        guard let queueIndex, queue.indices.contains(queueIndex) else { return nil }
+        return queue[queueIndex]
+    }
+
+    var hasNext: Bool { (queueIndex ?? -1) + 1 < queue.count }
+    var hasPrevious: Bool { (queueIndex ?? 0) > 0 }
+
+    /// Play `item`, queueing the rest of `list` after it (e.g. tapping a search result).
+    func play(_ item: SearchItem, from list: [SearchItem]) {
+        if let index = list.firstIndex(where: { $0.id == item.id }) {
+            queue = list
+            queueIndex = index
+        } else {
+            queue = [item]
+            queueIndex = 0
+        }
+        loadAndPlay(item)
+    }
+
+    func playNext() {
+        guard hasNext, let queueIndex else {
+            // End of queue: rewind and stop.
+            seek(to: 0)
+            pauseFromRemote()
+            playerStatusText = "Ended"
+            return
+        }
+        self.queueIndex = queueIndex + 1
+        loadAndPlay(queue[queueIndex + 1])
+    }
+
+    /// Restarts the song if more than 3 s in; otherwise goes to the previous song.
+    func playPrevious() {
+        if elapsedSeconds > 3 || !hasPrevious {
+            seek(to: 0)
+            return
+        }
+        guard let queueIndex else { return }
+        self.queueIndex = queueIndex - 1
+        loadAndPlay(queue[queueIndex - 1])
+    }
+
+    func jump(to index: Int) {
+        guard queue.indices.contains(index) else { return }
+        queueIndex = index
+        loadAndPlay(queue[index])
+    }
+
+    func playNextInQueue(_ item: SearchItem) {
+        guard let queueIndex else {
+            play(item, from: [item])
+            return
+        }
+        removeFromQueueIfUpcoming(item.id)
+        queue.insert(item, at: queueIndex + 1)
+        saveSession(force: true)
+    }
+
+    func addToQueue(_ item: SearchItem) {
+        guard queueIndex != nil else {
+            play(item, from: [item])
+            return
+        }
+        removeFromQueueIfUpcoming(item.id)
+        queue.append(item)
+        saveSession(force: true)
+    }
+
+    func removeFromQueue(at index: Int) {
+        guard let queueIndex, queue.indices.contains(index), index != queueIndex else { return }
+        queue.remove(at: index)
+        if index < queueIndex { self.queueIndex = queueIndex - 1 }
+        saveSession(force: true)
+    }
+
+    private func removeFromQueueIfUpcoming(_ id: String) {
+        guard let queueIndex,
+              let existing = queue.indices.dropFirst(queueIndex + 1).first(where: { queue[$0].id == id }) else { return }
+        queue.remove(at: existing)
+    }
+
+    /// Start the given item: offline file if downloaded, otherwise stream.
+    private func loadAndPlay(_ item: SearchItem) {
+        NSLog("[MetrolistQueue] play index=\(queueIndex ?? -1)/\(queue.count) id=\(item.id) title=\(item.title)")
+        LibraryStore.shared.recordPlay(item)
+        elapsedSeconds = pendingResumeSeconds ?? 0
+        durationSeconds = Self.parseDurationSeconds(item.duration) ?? 0
+        resolvePlayback(for: item)
+        saveSession(force: true)
+    }
+
+    // MARK: - Session restore
+
+    private func restoreSession() {
+        guard let session = LibraryStore.shared.loadSession() else { return }
+        queue = session.queue.map(\.searchItem)
+        queueIndex = session.index
+        let item = queue[session.index]
+        selectedPlaybackItem = item
+        elapsedSeconds = session.position
+        durationSeconds = Self.parseDurationSeconds(item.duration) ?? 0
+        playbackElapsedText = Self.formatPlaybackTime(session.position)
+        pendingResumeSeconds = session.position > 1 ? session.position : nil
+        playerStatusText = "Paused"
+    }
+
+    private func saveSession(force: Bool = false) {
+        guard force || Date().timeIntervalSince(lastSessionSave) > 5 else { return }
+        lastSessionSave = Date()
+        LibraryStore.shared.saveSession(queue: queue, index: queueIndex ?? 0, position: elapsedSeconds)
+    }
+
+    /// True when the current song is playing through the hidden iframe fallback.
+    private var isIframeActive: Bool {
+        player == nil && playbackResult?.sourceClient == "YouTube iframe"
+    }
 
     func search() {
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -437,6 +448,7 @@ private final class SearchViewModel: ObservableObject {
             case .ended:
                 self.isPlaying = false
                 self.playerStatusText = "Ended"
+                self.playNext()
             case .unstarted, .cued:
                 break
             }
@@ -447,6 +459,10 @@ private final class SearchViewModel: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 guard let self else { return }
+                guard self.isIframeActive else { continue }
+                self.elapsedSeconds = self.iframePlayer.currentTime
+                if self.iframePlayer.duration > 0 { self.durationSeconds = self.iframePlayer.duration }
+                self.saveSession()
                 self.playbackElapsedText = Self.formatPlaybackTime(self.iframePlayer.currentTime)
                 self.updateNowPlayingPlaybackState()
             }
@@ -463,7 +479,6 @@ private final class SearchViewModel: ObservableObject {
         playbackElapsedText = "0:00"
         streamDebugText = nil
         isResolvingPlayback = false
-        isPlaybackSheetPresented = true
         // Audio session needs to be active before WebView starts playing.
         _ = activateAudioSession()
         registerRemoteCommandsIfNeeded()
@@ -492,8 +507,149 @@ private final class SearchViewModel: ObservableObject {
     }
 
     func resolvePlayback(for item: SearchItem) {
-        // Kept for backwards compatibility; route everything through the iframe player.
-        playUsingIframe(item: item)
+        if let fileURL = DownloadManager.shared.localAudioURL(for: item.id) {
+            playLocalFile(item: item, url: fileURL)
+        } else {
+            playUsingHls(item: item)
+        }
+    }
+
+    /// Offline playback of a downloaded .m4a. Same AVPlayer pipeline as streaming, so
+    /// background audio and lock-screen controls behave identically.
+    func playLocalFile(item: SearchItem, url: URL) {
+        NSLog("[MetrolistDownload] playing local file id=\(item.id)")
+        iframePlayer.stop()
+        clearPlayer(deactivateSession: false)
+        selectedPlaybackItem = item
+        playbackErrorMessage = nil
+        playerErrorMessage = nil
+        playerStatusText = nil
+        playbackElapsedText = "0:00"
+        streamDebugText = nil
+        isResolvingPlayback = false
+
+        let result = PlaybackResolveResult(
+            videoId: item.id,
+            title: item.title,
+            author: item.artists.isEmpty ? nil : item.artists,
+            durationText: item.duration,
+            streamUrl: url.absoluteString,
+            signatureCipher: nil,
+            mimeType: "audio/mp4 (downloaded)",
+            bitrateText: "—",
+            contentLengthText: nil,
+            expiresInSecondsText: nil,
+            audioQuality: nil,
+            sourceClient: "Offline",
+            streamUserAgent: "",
+            requiresStreamPoToken: false,
+            requiresNTransform: false
+        )
+        playbackResult = result
+
+        if let setupError = activateAudioSession() {
+            playerErrorMessage = "Audio setup failed: \(setupError.localizedDescription)"
+            playerStatusText = "Audio setup failed"
+            return
+        }
+        registerRemoteCommandsIfNeeded()
+        updateNowPlayingMetadata(item: item, result: result)
+        configureAndPlay(AVPlayerItem(url: url))
+    }
+
+    /// Primary playback path: resolve the IOS client's HLS manifest, pick the audio-only
+    /// rendition, and play it with AVPlayer. AVPlayer keeps playing in the background and
+    /// drives the lock-screen controls; HLS segments aren't hit by the ~1 MB throttle.
+    func playUsingHls(item: SearchItem) {
+        NSLog("[MetrolistHLS] resolve id=\(item.id) title=\(item.title)")
+        iframePlayer.stop()
+        clearPlayer(deactivateSession: false)
+        selectedPlaybackItem = item
+        playbackResult = nil
+        playbackErrorMessage = nil
+        playerErrorMessage = nil
+        playerStatusText = nil
+        playbackElapsedText = "0:00"
+        streamDebugText = nil
+        isResolvingPlayback = true
+        let generation = playbackStartGeneration
+
+        playbackService.resolveHls(
+            videoId: item.id,
+            onSuccess: { [weak self] result in
+                Task { @MainActor in
+                    guard let self, generation == self.playbackStartGeneration else { return }
+                    await self.startHlsPlayback(item: item, result: result, generation: generation)
+                }
+            },
+            onFailure: { [weak self] message in
+                NSLog("[MetrolistHLS] resolve failed: \(message) — falling back to iframe player")
+                Task { @MainActor in
+                    guard let self, generation == self.playbackStartGeneration else { return }
+                    // Not every video gets an HLS manifest from the IOS client. Fall back to
+                    // the iframe player (foreground-only) rather than failing outright.
+                    self.playUsingIframe(item: item)
+                }
+            },
+            onLog: { line in
+                NSLog("[MetrolistHLS] \(line)")
+            }
+        )
+    }
+
+    private func startHlsPlayback(item: SearchItem, result: PlaybackResolveResult, generation: Int) async {
+        guard let masterURL = URL(string: result.streamUrl) else {
+            playbackErrorMessage = "Invalid HLS manifest URL"
+            isResolvingPlayback = false
+            return
+        }
+
+        let audioURL = await Self.audioOnlyPlaylistURL(masterURL: masterURL)
+        guard generation == playbackStartGeneration else { return }
+        NSLog("[MetrolistHLS] playing \(audioURL == masterURL ? "master" : "audio-only") playlist")
+
+        playbackResult = result
+        isResolvingPlayback = false
+
+        if let setupError = activateAudioSession() {
+            playerErrorMessage = "Audio setup failed: \(setupError.localizedDescription)"
+            playerStatusText = "Audio setup failed"
+            return
+        }
+        registerRemoteCommandsIfNeeded()
+        updateNowPlayingMetadata(item: item, result: result)
+        configureAndPlay(AVPlayerItem(url: audioURL))
+    }
+
+    /// YouTube's HLS master playlist lists audio-only renditions as `#EXT-X-MEDIA:TYPE=AUDIO`
+    /// entries. Playing one directly avoids downloading video. Group 234 is ~128 kbps AAC,
+    /// 233 is ~48 kbps HE-AAC. Falls back to the master playlist if parsing fails.
+    nonisolated static func audioOnlyPlaylistURL(masterURL: URL) async -> URL {
+        do {
+            let (data, _) = try await URLSession.shared.data(from: masterURL)
+            guard let text = String(data: data, encoding: .utf8) else { return masterURL }
+            var renditions: [(group: Int, url: URL)] = []
+            for line in text.split(whereSeparator: \.isNewline) where line.hasPrefix("#EXT-X-MEDIA:") && line.contains("TYPE=AUDIO") {
+                guard let uri = attributeValue("URI", in: line), let url = URL(string: uri) else { continue }
+                let group = attributeValue("GROUP-ID", in: line).flatMap { Int($0) } ?? 0
+                renditions.append((group, url))
+            }
+            // Higher GROUP-ID = higher bitrate (234 ≈ 128 kbps AAC, 233 ≈ 48 kbps HE-AAC).
+            let pick = AppSettings.streamQuality == .dataSaver
+                ? renditions.min(by: { $0.group < $1.group })
+                : renditions.max(by: { $0.group < $1.group })
+            return pick?.url ?? masterURL
+        } catch {
+            NSLog("[MetrolistHLS] master playlist fetch failed: \(error.localizedDescription)")
+            return masterURL
+        }
+    }
+
+    nonisolated private static func attributeValue(_ name: String, in line: Substring) -> String? {
+        guard let range = line.range(of: "\(name)=\"") else { return nil }
+        let rest = line[range.upperBound...]
+        guard let end = rest.firstIndex(of: "\"") else { return nil }
+        return String(rest[..<end])
     }
 
     func resolvePlaybackLegacy(for item: SearchItem) {
@@ -618,6 +774,19 @@ private final class SearchViewModel: ObservableObject {
     }
 
     func togglePlayback() {
+        // Nothing loaded yet (e.g. restored session after relaunch): start the current song.
+        if player == nil && !isIframeActive && !isResolvingPlayback, let item = currentItem {
+            loadAndPlay(item)
+            return
+        }
+        if let player {
+            if player.timeControlStatus == .paused {
+                player.play()
+            } else {
+                player.pause()
+            }
+            return
+        }
         if iframePlayer.isPlaying {
             iframePlayer.pause()
         } else {
@@ -626,8 +795,18 @@ private final class SearchViewModel: ObservableObject {
     }
 
     func stopPlayback() {
+        if player != nil {
+            clearPlayer(deactivateSession: true)
+        }
         iframePlayer.stop()
         isPlaying = false
+        queue = []
+        queueIndex = nil
+        selectedPlaybackItem = nil
+        playbackResult = nil
+        pendingResumeSeconds = nil
+        isPlaybackSheetPresented = false
+        LibraryStore.shared.saveSession(queue: [], index: 0, position: 0)
         playerStatusText = "Stopped"
         playbackElapsedText = "0:00"
         clearNowPlayingInfo()
@@ -769,26 +948,42 @@ private final class SearchViewModel: ObservableObject {
             Task { @MainActor in self.skip(by: -15) }
             return .success
         }
-        center.nextTrackCommand.isEnabled = false
-        center.previousTrackCommand.isEnabled = false
+        center.nextTrackCommand.isEnabled = true
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            guard let self else { return .commandFailed }
+            Task { @MainActor in self.playNext() }
+            return .success
+        }
+        center.previousTrackCommand.isEnabled = true
+        center.previousTrackCommand.addTarget { [weak self] _ in
+            guard let self else { return .commandFailed }
+            Task { @MainActor in self.playPrevious() }
+            return .success
+        }
     }
 
     private func resumeFromRemote() {
-        iframePlayer.play()
+        if let player { player.play() } else { iframePlayer.play() }
     }
 
     private func pauseFromRemote() {
-        iframePlayer.pause()
+        if let player { player.pause() } else { iframePlayer.pause() }
     }
 
-    private func seek(to seconds: Double) {
+    func seek(to seconds: Double) {
+        if let player {
+            player.seek(to: CMTime(seconds: max(0, seconds), preferredTimescale: 600)) { [weak self] _ in
+                Task { @MainActor in self?.updateNowPlayingPlaybackState() }
+            }
+            return
+        }
         iframePlayer.seek(to: max(0, seconds))
         updateNowPlayingPlaybackState()
     }
 
     private func skip(by deltaSeconds: Double) {
-        let target = iframePlayer.currentTime + deltaSeconds
-        seek(to: target)
+        let current = player.map { $0.currentTime().seconds } ?? iframePlayer.currentTime
+        seek(to: (current.isFinite ? current : 0) + deltaSeconds)
     }
 
     private func updateNowPlayingMetadata(item: SearchItem, result: PlaybackResolveResult) {
@@ -839,12 +1034,23 @@ private final class SearchViewModel: ObservableObject {
 
     private func updateNowPlayingPlaybackState() {
         guard var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
-        let elapsed = iframePlayer.currentTime
-        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed.isFinite ? elapsed : 0
-        if iframePlayer.duration > 0 {
-            info[MPMediaItemPropertyPlaybackDuration] = iframePlayer.duration
+        let elapsed: Double
+        let duration: Double
+        let playing: Bool
+        if let player {
+            elapsed = player.currentTime().seconds
+            duration = player.currentItem?.duration.seconds ?? 0
+            playing = player.timeControlStatus == .playing
+        } else {
+            elapsed = iframePlayer.currentTime
+            duration = iframePlayer.duration
+            playing = iframePlayer.isPlaying
         }
-        info[MPNowPlayingInfoPropertyPlaybackRate] = iframePlayer.isPlaying ? 1.0 : 0.0
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed.isFinite ? elapsed : 0
+        if duration.isFinite && duration > 0 {
+            info[MPMediaItemPropertyPlaybackDuration] = duration
+        }
+        info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? 1.0 : 0.0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
@@ -853,7 +1059,7 @@ private final class SearchViewModel: ObservableObject {
         nowPlayingArtworkURLString = nil
     }
 
-    private static func parseDurationSeconds(_ text: String?) -> Double? {
+    static func parseDurationSeconds(_ text: String?) -> Double? {
         guard let text else { return nil }
         let parts = text.split(separator: ":").compactMap { Int($0) }
         guard !parts.isEmpty else { return nil }
@@ -1026,8 +1232,8 @@ private final class SearchViewModel: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.isPlaying = false
-                self?.player?.seek(to: .zero)
                 self?.playerStatusText = "Ended"
+                self?.playNext()
             }
         }
         playbackFailureObserver = NotificationCenter.default.addObserver(
@@ -1096,6 +1302,10 @@ private final class SearchViewModel: ObservableObject {
                     self?.playerStatusText = "Loading stream"
                 case .readyToPlay:
                     self?.playerStatusText = "Stream ready"
+                    if let resume = self?.pendingResumeSeconds {
+                        self?.pendingResumeSeconds = nil
+                        self?.player?.seek(to: CMTime(seconds: resume, preferredTimescale: 600))
+                    }
                 case .failed:
                     self?.playerStatusText = "Stream failed"
                     self?.playerErrorMessage = Self.playerItemErrorText(item) ?? "AVPlayerItem failed"
@@ -1130,9 +1340,20 @@ private final class SearchViewModel: ObservableObject {
             forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
             queue: .main
         ) { [weak self] time in
+            #if DEBUG
+            if time.seconds.isFinite, Int(time.seconds * 2) % 10 == 0 {
+                NSLog("[MetrolistPlayback] t=\(Int(time.seconds))s appState=\(UIApplication.shared.applicationState.rawValue)")
+            }
+            #endif
             Task { @MainActor in
-                self?.playbackElapsedText = Self.formatPlaybackTime(time.seconds)
-                self?.updateNowPlayingPlaybackState()
+                guard let self else { return }
+                if time.seconds.isFinite { self.elapsedSeconds = time.seconds }
+                if let duration = self.player?.currentItem?.duration.seconds, duration.isFinite, duration > 0 {
+                    self.durationSeconds = duration
+                }
+                self.saveSession()
+                self.playbackElapsedText = Self.formatPlaybackTime(time.seconds)
+                self.updateNowPlayingPlaybackState()
             }
         }
 
@@ -1177,7 +1398,7 @@ private final class SearchViewModel: ObservableObject {
         return url
     }
 
-    private static func formatPlaybackTime(_ seconds: Double) -> String {
+    static func formatPlaybackTime(_ seconds: Double) -> String {
         guard seconds.isFinite && seconds >= 0 else {
             return "0:00"
         }

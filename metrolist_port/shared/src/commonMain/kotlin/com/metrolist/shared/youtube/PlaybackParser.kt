@@ -62,6 +62,53 @@ internal object PlaybackParser {
         )
     }
 
+    /**
+     * Parse a player response for its HLS manifest. HLS segments from the IOS client
+     * are served without the per-IP ~1 MB throttle that hits progressive URLs, need no
+     * signature/n descrambling, and play natively in AVPlayer.
+     */
+    fun parseHls(
+        videoId: String,
+        jsonText: String,
+        sourceClient: String,
+        streamUserAgent: String,
+    ): PlaybackResolveResult {
+        val response = json.decodeFromString<PlayerResponse>(jsonText)
+        val status = response.playabilityStatus?.status
+
+        if (status != null && status != "OK") {
+            throw PlaybackResolveException(
+                response.playabilityStatus.reason
+                    ?: response.playabilityStatus.messages.firstOrNull()
+                    ?: "Playback is not available: $status",
+            )
+        }
+
+        val manifestUrl = response.streamingData?.hlsManifestUrl?.takeIf { it.isNotBlank() }
+            ?: throw PlaybackResolveException("No HLS manifest was returned for this track.")
+        val details = response.videoDetails
+
+        return PlaybackResolveResult(
+            videoId = details?.videoId ?: videoId,
+            title = details?.title,
+            author = details?.author,
+            durationText = details?.lengthSeconds?.toLongOrNull()?.let(::formatDurationSeconds),
+            streamUrl = manifestUrl,
+            signatureCipher = null,
+            mimeType = HLS_MIME_TYPE,
+            bitrateText = "HLS",
+            contentLengthText = null,
+            expiresInSecondsText = response.streamingData.expiresInSeconds?.takeIf { it.isNotBlank() },
+            audioQuality = null,
+            sourceClient = sourceClient,
+            streamUserAgent = streamUserAgent,
+            requiresStreamPoToken = false,
+            requiresNTransform = false,
+        )
+    }
+
+    const val HLS_MIME_TYPE = "application/x-mpegURL"
+
     fun selectBestDirectAudioFormat(formats: List<PlayerFormat>): PlayerFormat? =
         formats
             .filter { it.isDirectAudioFormat() }
@@ -151,6 +198,7 @@ internal data class PlayabilityStatus(
 @Serializable
 internal data class StreamingData(
     val expiresInSeconds: String? = null,
+    val hlsManifestUrl: String? = null,
     val adaptiveFormats: List<PlayerFormat> = emptyList(),
 )
 

@@ -38,6 +38,7 @@ internal data class InnertubeContext(
         val deviceMake: String? = null,
         val deviceModel: String? = null,
         val androidSdkVersion: String? = null,
+        val userAgent: String? = null,
     )
 
     @Serializable

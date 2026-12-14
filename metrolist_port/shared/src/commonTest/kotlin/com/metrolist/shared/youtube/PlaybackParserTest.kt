@@ -6,6 +6,52 @@ import kotlin.test.assertFailsWith
 
 class PlaybackParserTest {
     @Test
+    fun parsesHlsManifest() {
+        val result = PlaybackParser.parseHls(
+            videoId = "abc123",
+            jsonText = hlsFixture,
+            sourceClient = "iOS",
+            streamUserAgent = "TestAgent",
+        )
+
+        assertEquals("abc123", result.videoId)
+        assertEquals("One More Time", result.title)
+        assertEquals("https://manifest.googlevideo.com/api/manifest/hls_variant/id/abc", result.streamUrl)
+        assertEquals(PlaybackParser.HLS_MIME_TYPE, result.mimeType)
+        assertEquals("5:20", result.durationText)
+        assertEquals(false, result.requiresNTransform)
+    }
+
+    @Test
+    fun rejectsResponseWithoutHlsManifest() {
+        assertFailsWith<PlaybackResolveException> {
+            PlaybackParser.parseHls(
+                videoId = "abc123",
+                jsonText = directAudioFixture,
+                sourceClient = "iOS",
+                streamUserAgent = "TestAgent",
+            )
+        }
+    }
+
+    private val hlsFixture = """
+    {
+      "playabilityStatus": { "status": "OK" },
+      "streamingData": {
+        "expiresInSeconds": "21540",
+        "hlsManifestUrl": "https://manifest.googlevideo.com/api/manifest/hls_variant/id/abc",
+        "adaptiveFormats": []
+      },
+      "videoDetails": {
+        "videoId": "abc123",
+        "title": "One More Time",
+        "author": "Daft Punk",
+        "lengthSeconds": "320"
+      }
+    }
+    """.trimIndent()
+
+    @Test
     fun parsesBestDirectAudioFormat() {
         val result = PlaybackParser.parse(
             videoId = "abc123",
