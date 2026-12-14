@@ -208,6 +208,54 @@ final class TuneUpUITests: XCTestCase {
         }
     }
 
+    /// Plays the autoplay song, then skips to the next one from the mini player, so Recent
+    /// holds [second, first] on top. Returns the Library list on the Recent section.
+    private func openRecentAfterTwoPlays() -> XCUIElement {
+        app.launchEnvironment["TUNEUP_AUTOPLAY_QUERY"] = query
+        app.launch()
+        let mini = app.buttons["miniPlayer"]
+        XCTAssertTrue(mini.waitForExistence(timeout: 40))
+        let firstLabel = mini.label
+        app.buttons["Next"].firstMatch.tap()
+        waitUntil(timeout: 10, "Next didn't change the song") { mini.label != firstLabel }
+        app.buttons["Library"].firstMatch.tap()
+        app.buttons["Recent"].tap()
+        let list = app.collectionViews["libraryList"]
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        return list
+    }
+
+    private func rowTitle(_ list: XCUIElement, _ index: Int) -> String {
+        list.cells.element(boundBy: index).staticTexts.firstMatch.label
+    }
+
+    func testRecentKeepsOrderWhilePlayingFromIt() {
+        let list = openRecentAfterTwoPlays()
+        waitUntil(timeout: 5, "history too short") { list.cells.count >= 2 }
+        let top = rowTitle(list, 0)
+        let second = rowTitle(list, 1)
+        list.cells.element(boundBy: 1).coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
+        waitUntil(timeout: 10, "tapping a Recent song didn't play it") {
+            app.buttons["miniPlayer"].label.contains(second)
+        }
+        pause(1)
+        XCTAssertEqual(rowTitle(list, 0), top, "Recent reordered while in use")
+        XCTAssertEqual(rowTitle(list, 1), second, "Recent reordered while in use")
+        // Reopening the tab shows the up-to-date history.
+        app.buttons["Search"].firstMatch.tap()
+        app.buttons["Library"].firstMatch.tap()
+        waitUntil(timeout: 5, "Recent didn't refresh on reopening") { rowTitle(list, 0) == second }
+    }
+
+    func testLibraryShuffleTurnsOnShuffleMode() {
+        let list = openRecentAfterTwoPlays()
+        waitUntil(timeout: 5, "history too short") { list.cells.count >= 2 }
+        app.buttons["Shuffle"].tap()
+        app.buttons["miniPlayer"].tap()
+        XCTAssertTrue(app.buttons["Shuffle on"].waitForExistence(timeout: 10),
+                      "Library Shuffle played shuffled without turning shuffle mode on")
+    }
+
     func testLibraryAndSettingsTabs() {
         app.launch()
         app.buttons["Library"].firstMatch.tap()

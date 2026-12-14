@@ -366,9 +366,23 @@ final class SearchViewModel: ObservableObject {
         }
         if isShuffled {
             unshuffledQueue = queue
-            shuffleUpcoming()
+            // Shuffle the whole list after the tapped song; songs listed above it would
+            // otherwise sit behind the current position and never play.
+            if let index = queueIndex {
+                var rest = queue
+                rest.remove(at: index)
+                queue = [item] + rest.shuffled()
+                queueIndex = 0
+            }
         }
         loadAndPlay(item)
+    }
+
+    /// Plays `items` from a random song with shuffle mode on (Library's Shuffle button).
+    func playShuffled(_ items: [SearchItem]) {
+        guard let first = items.randomElement() else { return }
+        isShuffled = true
+        play(first, from: items)
     }
 
     func playNext() {
