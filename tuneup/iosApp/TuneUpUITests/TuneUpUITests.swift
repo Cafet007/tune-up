@@ -293,6 +293,13 @@ final class TuneUpUITests: XCTestCase {
         return list
     }
 
+    private func snapshot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     private func rowTitle(_ list: XCUIElement, _ index: Int) -> String {
         list.cells.element(boundBy: index).staticTexts.firstMatch.label
     }
@@ -313,6 +320,75 @@ final class TuneUpUITests: XCTestCase {
         app.buttons["Search"].firstMatch.tap()
         app.buttons["Library"].firstMatch.tap()
         waitUntil(timeout: 5, "Recent didn't refresh on reopening") { rowTitle(list, 0) == second }
+    }
+
+    /// Play starts the list from the top, in order, and turns shuffle mode off.
+    func testLibraryPlayStartsFromTopInOrder() {
+        let list = openRecentAfterTwoPlays()
+        waitUntil(timeout: 5, "history too short") { list.cells.count >= 2 }
+        let top = rowTitle(list, 0)
+        app.buttons["libraryShuffle"].tap()
+        pause(1)
+        snapshot("library-controls")
+        app.buttons["libraryPlay"].tap()
+        waitUntil(timeout: 10, "Play didn't start the first song") { app.buttons["miniPlayer"].label.contains(top) }
+        app.buttons["miniPlayer"].tap()
+        XCTAssertTrue(app.buttons["Shuffle off"].waitForExistence(timeout: 10), "Play left shuffle mode on")
+    }
+
+    /// Downloads has the same controls and the song menu.
+    func testDownloadsControls() {
+        app.launchEnvironment["TUNEUP_AUTOPLAY_QUERY"] = query
+        app.launchEnvironment["TUNEUP_AUTODOWNLOAD"] = "1"
+        app.launch()
+        XCTAssertTrue(app.buttons["miniPlayer"].waitForExistence(timeout: 90), "download didn't finish")
+        app.buttons["Library"].firstMatch.tap()
+        app.buttons["Downloads"].tap()
+        for id in ["libraryPlay", "libraryShuffle", "libraryMore"] {
+            XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 5), "\(id) missing in Downloads")
+        }
+        app.buttons["libraryMore"].tap()
+        XCTAssertTrue(app.buttons["Play Next"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Add to Queue"].exists)
+        snapshot("downloads-menu")
+    }
+
+    /// Songs added one by one from the queue play next, in the order they were tapped.
+    func testQueueAddSongsAndNext() {
+        launchPlaying()
+        let first = title
+        app.buttons["Up Next"].tap()
+        XCTAssertTrue(app.navigationBars["Queue"].waitForExistence(timeout: 5))
+        snapshot("queue-controls")
+        app.buttons["addSongs"].tap()
+        let field = app.navigationBars["Add Songs"].searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "no search field in Add Songs")
+        snapshot("add-songs")
+        field.tap()
+        field.typeText("queen bohemian rhapsody\n")
+        let list = app.collectionViews["addSongsList"]
+        waitUntil(timeout: 25, "no YouTube results") { list.cells.count >= 3 }
+        let a = list.cells.element(boundBy: 1)
+        let b = list.cells.element(boundBy: 2)
+        let titles = [a, b].map { $0.staticTexts.firstMatch.label }
+        a.tap()
+        b.tap()
+        pause(1)
+        snapshot("add-songs-results")
+        // Leave search first: its field covers Done.
+        app.buttons.matching(NSPredicate(format: "label ==[c] 'Close' OR label ==[c] 'Cancel'")).allElementsBoundByIndex
+            .last { $0.isHittable }?.tap()
+        app.buttons["Done"].firstMatch.tap()
+        let songs = app.collectionViews["queueList"].buttons
+        waitUntil(timeout: 5, "added songs aren't next, in order") {
+            songs.count >= 2 && songs.element(boundBy: 0).label.contains(titles[0])
+                && songs.element(boundBy: 1).label.contains(titles[1])
+        }
+        snapshot("queue-after-add")
+        app.buttons["queueNext"].tap()
+        closeQueue()
+        waitUntil(timeout: 15, "Next in the queue didn't play the added song") { title == titles[0] }
+        XCTAssertNotEqual(title, first)
     }
 
     func testLibraryShuffleTurnsOnShuffleMode() {
@@ -671,7 +747,7 @@ final class TuneUpUITests: XCTestCase {
         let after = collectQueueLabels()
         XCTAssertEqual(after.first, upcoming.count > 3 ? upcoming[3] : nil, "Up Next not updated after jump")
         app.navigationBars["Queue"].buttons["Clear"].tap()
-        XCTAssertTrue(app.staticTexts["Nothing queued. Long-press a song to add it."].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Nothing queued. Tap + to add songs."].waitForExistence(timeout: 3))
         closeQueue()
         XCTAssertFalse(app.buttons["nextTrack"].isEnabled)
     }
@@ -1209,8 +1285,7 @@ final class TuneUpWidgetUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 1.5)
         }
         print("SB-TREE-2", springboard.debugDescription)
-        let entry = springboard.descendants(matching: .any)
-            .matching(NSPredicate(format: "label BEGINSWITH 'TuneUp'")).firstMatch
+        let entry = galleryEntry
         XCTAssertTrue(entry.waitForExistence(timeout: 5), "TuneUp not in the widget gallery")
         entry.tap()
         Thread.sleep(forTimeInterval: 2)
@@ -1231,14 +1306,135 @@ final class TuneUpWidgetUITests: XCTestCase {
         shot("5-home-widget")
         print("SB-TREE-4", springboard.debugDescription)
 
-        let pause = springboard.buttons["Pause"]
+        // firstMatch: an earlier test may have left another TuneUp widget, and all of them update.
+        let pause = springboard.buttons["Pause"].firstMatch
         XCTAssertTrue(pause.waitForExistence(timeout: 10), "widget shows no Pause button")
         pause.tap()
-        XCTAssertTrue(springboard.buttons["Play"].waitForExistence(timeout: 10), "widget Pause didn't pause")
+        let play = springboard.buttons["Play"].firstMatch
+        XCTAssertTrue(play.waitForExistence(timeout: 10), "widget Pause didn't pause")
         shot("6-paused")
-        springboard.buttons["Play"].tap()
-        XCTAssertTrue(springboard.buttons["Pause"].waitForExistence(timeout: 10), "widget Play didn't resume")
+        play.tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 10), "widget Play didn't resume")
         shot("7-playing")
+    }
+
+    /// The small widget is also what CarPlay shows, so it needs its own Next and Previous.
+    func testSmallWidgetNextChangesSong() {
+        continueAfterFailure = false
+        let first = launchPlayingAndReadTitle()
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 1.5)
+        if smallWidget == nil { addSmallWidget() }
+        shot("small-1")
+
+        guard let widget = smallWidget else { return XCTFail("small widget wasn't added") }
+        func button(_ label: String) -> XCUIElement? {
+            springboard.buttons.matching(NSPredicate(format: "label == %@", label))
+                .allElementsBoundByIndex.first { widget.frame.contains($0.frame) }
+        }
+        XCTAssertNotNil(button("Previous"), "small widget has no Previous button")
+        guard let next = button("Next") else { return XCTFail("small widget has no Next button") }
+        next.tap()
+        Thread.sleep(forTimeInterval: 8)
+        shot("small-2-after-next")
+        XCTAssertNotEqual(currentTitle(), first, "Next on the widget didn't change the song")
+    }
+
+    /// Adds TuneUp's Next Song button to Control Center and uses it.
+    func testControlCenterNextSongControl() {
+        continueAfterFailure = false
+        let first = launchPlayingAndReadTitle()
+        openControlCenter()
+        let control = springboard.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH[c] 'Next Song'")).firstMatch
+        if !control.waitForExistence(timeout: 2) {
+            springboard.buttons["Add Controls"].tap()
+            Thread.sleep(forTimeInterval: 1.5)
+            print("SB-TREE-CC-EDIT", springboard.debugDescription)
+            springboard.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Add a Control'")).firstMatch.tap()
+            Thread.sleep(forTimeInterval: 2)
+            let search = springboard.searchFields.firstMatch
+            if search.waitForExistence(timeout: 5) {
+                search.tap()
+                search.typeText("TuneUp")
+                Thread.sleep(forTimeInterval: 2)
+            }
+            shot("control-gallery")
+            print("SB-TREE-CC-GALLERY", springboard.debugDescription)
+            XCTAssertTrue(control.waitForExistence(timeout: 5), "Next Song isn't in the controls gallery")
+            control.tap()
+            Thread.sleep(forTimeInterval: 2)
+            shot("control-added")
+            XCUIDevice.shared.press(.home) // Leaves editing, then closes Control Center.
+            Thread.sleep(forTimeInterval: 1)
+            XCUIDevice.shared.press(.home)
+            Thread.sleep(forTimeInterval: 1.5)
+            openControlCenter()
+        }
+        shot("control-center")
+        XCTAssertTrue(control.waitForExistence(timeout: 5), "Next Song isn't in Control Center")
+        control.tap()
+        Thread.sleep(forTimeInterval: 8)
+        XCTAssertNotEqual(currentTitle(), first, "Next Song in Control Center didn't change the song")
+    }
+
+    private func openControlCenter() {
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.005))
+            .press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.6)))
+        Thread.sleep(forTimeInterval: 2)
+    }
+
+    private var smallWidget: XCUIElement? {
+        springboard.icons.matching(NSPredicate(format: "label == 'TuneUp' AND value == 'Widget'"))
+            .allElementsBoundByIndex.first { $0.frame.width < 250 }
+    }
+
+    /// TuneUp's row in the widget gallery, not its icon or widget on the Home Screen behind it.
+    private var galleryEntry: XCUIElement {
+        springboard.cells.matching(NSPredicate(format: "label BEGINSWITH 'TuneUp'")).firstMatch
+    }
+
+    private func launchPlayingAndReadTitle() -> String {
+        let app = XCUIApplication()
+        app.launchEnvironment["TUNEUP_AUTOPLAY_QUERY"] = "daft punk one more time"
+        app.launch()
+        XCTAssertTrue(app.buttons["miniPlayer"].waitForExistence(timeout: 40), "nothing started playing")
+        Thread.sleep(forTimeInterval: 6)
+        return app.buttons["miniPlayer"].label
+    }
+
+    private func currentTitle() -> String {
+        let app = XCUIApplication()
+        app.activate()
+        XCTAssertTrue(app.buttons["miniPlayer"].waitForExistence(timeout: 10))
+        return app.buttons["miniPlayer"].label
+    }
+
+    private func addSmallWidget() {
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)).press(forDuration: 2)
+        Thread.sleep(forTimeInterval: 1.5)
+        let edit = springboard.buttons["Edit"]
+        if edit.waitForExistence(timeout: 3) {
+            edit.tap()
+            Thread.sleep(forTimeInterval: 1)
+        }
+        springboard.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Widget'")).firstMatch.tap()
+        Thread.sleep(forTimeInterval: 2)
+        let search = springboard.searchFields.firstMatch
+        if search.waitForExistence(timeout: 5) {
+            search.tap()
+            search.typeText("TuneUp")
+            Thread.sleep(forTimeInterval: 1.5)
+        }
+        galleryEntry.tap()
+        Thread.sleep(forTimeInterval: 2)
+        // Small is the first page.
+        springboard.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS[c] 'Add Widget'")).firstMatch.tap()
+        Thread.sleep(forTimeInterval: 2)
+        let done = springboard.buttons["Done"]
+        if done.waitForExistence(timeout: 3) { done.tap() } else { XCUIDevice.shared.press(.home) }
+        Thread.sleep(forTimeInterval: 3)
     }
 }
 

@@ -198,13 +198,14 @@ private struct TransportButton<Intent: AppIntent>: View {
     let intent: Intent
     let symbol: String
     let label: String
+    var size: CGFloat = 40
 
     var body: some View {
         Button(intent: intent) {
             Image(systemName: symbol)
-                .font(.system(size: 20, weight: .semibold))
+                .font(.system(size: size / 2, weight: .semibold))
                 .foregroundStyle(.white)
-                .frame(width: 40, height: 40)
+                .frame(width: size, height: size)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -221,30 +222,36 @@ private func timeText(_ seconds: Double) -> String {
 
 // MARK: - Families
 
+/// Also the car's mini player: CarPlay shows small widgets, with no CarPlay entitlement needed.
 private struct SmallView: View {
     let snapshot: NowPlayingSnapshot
     let artwork: UIImage?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top) {
-                Artwork(image: artwork, size: 58)
-                Spacer(minLength: 4)
-                PlayPauseButton(isPlaying: snapshot.isPlaying, size: 38)
-            }
-            Spacer(minLength: 6)
+            Artwork(image: artwork, size: 42)
+            Spacer(minLength: 4)
             Text(snapshot.title)
-                .font(.system(size: 14, weight: .semibold))
-                .lineLimit(2)
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(1)
                 .foregroundStyle(.white)
             if !snapshot.artist.isEmpty {
                 Text(snapshot.artist)
-                    .font(.system(size: 12))
+                    .font(.system(size: 11))
                     .lineLimit(1)
                     .foregroundStyle(.white.opacity(0.75))
             }
             ProgressLine(snapshot: snapshot)
-                .padding(.top, 6)
+                .padding(.vertical, 4)
+            HStack(spacing: 0) {
+                TransportButton(intent: PreviousTrackIntent(), symbol: "backward.fill", label: "Previous", size: 34)
+                Spacer(minLength: 0)
+                PlayPauseButton(isPlaying: snapshot.isPlaying, size: 34)
+                Spacer(minLength: 0)
+                TransportButton(intent: NextTrackIntent(), symbol: "forward.fill", label: "Next", size: 34)
+                    .opacity(snapshot.hasNext ? 1 : 0.4)
+                    .disabled(!snapshot.hasNext)
+            }
         }
     }
 }

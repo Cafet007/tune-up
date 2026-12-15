@@ -30,16 +30,16 @@ struct PlaylistsListView: View {
                 List {
                     ForEach(store.playlists) { playlist in
                         NavigationLink(value: playlist.id) {
-                            PlaylistRow(playlist: playlist)
+                            PlaylistRow(playlist: playlist) { viewModel.playInOrder(playlist.items) }
                         }
                         .contextMenu {
                             Button {
-                                play(playlist, shuffled: false)
+                                viewModel.playInOrder(playlist.items)
                             } label: {
                                 Label("Play", systemImage: "play.fill")
                             }
                             Button {
-                                play(playlist, shuffled: true)
+                                viewModel.playShuffled(playlist.items)
                             } label: {
                                 Label("Shuffle", systemImage: "shuffle")
                             }
@@ -119,14 +119,11 @@ struct PlaylistsListView: View {
         }
     }
 
-    private func play(_ playlist: Playlist, shuffled: Bool) {
-        let items = shuffled ? playlist.items.shuffled() : playlist.items
-        if let first = items.first { viewModel.play(first, from: items) }
-    }
 }
 
 private struct PlaylistRow: View {
     let playlist: Playlist
+    let onPlay: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
@@ -144,6 +141,16 @@ private struct PlaylistRow: View {
                 }
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            if !playlist.songs.isEmpty {
+                Button(action: onPlay) {
+                    Image(systemName: "play.circle.fill")
+                        .font(.title)
+                        .foregroundStyle(.tint)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Play \(playlist.name)")
             }
         }
         .padding(.vertical, 6)
@@ -327,7 +334,7 @@ struct PlaylistDetailView: View {
                 .multilineTextAlignment(.center)
                 .lineLimit(3)
                 .accessibilityIdentifier("playlistTitle")
-            Text(summary(playlist))
+            Text(SongListControls.summary(playlist.items))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             if let source = playlist.source {
@@ -339,27 +346,8 @@ struct PlaylistDetailView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             }
-            HStack(spacing: 12) {
-                Button {
-                    play(playlist, shuffled: false)
-                } label: {
-                    Label("Play", systemImage: "play.fill")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .accessibilityIdentifier("playlistPlay")
-                Button {
-                    play(playlist, shuffled: true)
-                } label: {
-                    Label("Shuffle", systemImage: "shuffle")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("playlistShuffle")
-            }
-            .font(.headline)
-            .controlSize(.large)
-            .disabled(playlist.songs.isEmpty)
+            SongListControls(items: playlist.items, viewModel: viewModel, identifier: "playlist")
+                .controlSize(.large)
             .padding(.top, 6)
 
             if !playlist.songs.isEmpty {
@@ -367,24 +355,6 @@ struct PlaylistDetailView: View {
             }
         }
         .frame(maxWidth: .infinity)
-    }
-
-    private func summary(_ playlist: Playlist) -> String {
-        let count = playlist.songs.count == 1 ? "1 song" : "\(playlist.songs.count) songs"
-        let seconds = playlist.songs.compactMap { SearchViewModel.parseDurationSeconds($0.duration) }.reduce(0, +)
-        guard seconds >= 60 else { return count }
-        let minutes = Int(seconds / 60)
-        let length = minutes >= 60 ? "\(minutes / 60) hr \(minutes % 60) min" : "\(minutes) min"
-        return "\(count) · \(length)"
-    }
-
-    private func play(_ playlist: Playlist, shuffled: Bool) {
-        if shuffled {
-            // Turns on shuffle mode too, so Now Playing's shuffle button matches.
-            viewModel.playShuffled(playlist.items)
-        } else if let first = playlist.items.first {
-            viewModel.play(first, from: playlist.items)
-        }
     }
 
     private func refresh(_ playlist: Playlist) {

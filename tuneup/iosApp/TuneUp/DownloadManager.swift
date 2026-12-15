@@ -3,8 +3,8 @@ import Foundation
 import Shared
 import SwiftUI
 
-/// A song saved for offline playback. Stored in `Application Support/Downloads/index.json`;
-/// audio lives next to it as `<videoId>.m4a`, artwork as `<videoId>.jpg`.
+/// A song saved for offline playback. The list is stored in `Application Support/Downloads/index.json`
+/// with artwork next to it as `<videoId>.jpg`. The audio is in the Files folder (see `SongFiles`).
 struct DownloadedSong: Codable, Identifiable, Equatable {
     let id: String
     let title: String
@@ -17,6 +17,11 @@ struct DownloadedSong: Codable, Identifiable, Equatable {
     /// True once the DASH (fragmented MP4) download has been rewritten as a plain .m4a.
     /// AVPlayer misreads fragmented files' duration (2x–4x too long) and can't seek them reliably.
     var remuxed: Bool? = nil
+    /// True once title, artist and artwork are stored inside the audio file.
+    var tagged: Bool? = nil
+    /// Path inside `SongFiles.folder`. Nil while the audio is still in the app's private folder
+    /// as `<videoId>.m4a` (downloaded by an older version, or the move failed).
+    var filePath: String? = nil
 
     var subtitle: String {
         [artists, album, duration]
@@ -89,6 +94,11 @@ final class DownloadManager: ObservableObject {
         try? directory.setResourceValues(values)
         self.directory = directory
         loadIndex()
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { DownloadManager.shared.syncWithFilesFolder() }
+        }
     }
 
     // MARK: - Queries
@@ -99,8 +109,8 @@ final class DownloadManager: ObservableObject {
 
     /// Local audio file for a downloaded song, if it's still on disk.
     func localAudioURL(for id: String) -> URL? {
-        guard isDownloaded(id) else { return nil }
-        let url = audioURL(for: id)
+        guard let song = songs.first(where: { $0.id == id }) else { return nil }
+        let url = audioURL(for: song)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
@@ -162,7 +172,7 @@ final class DownloadManager: ObservableObject {
         tasks[id] = Task { [weak self] in
             guard let self else { return }
             do {
-                let partURL = self.audioURL(for: id).appendingPathExtension("part")
+                let partURL = self.privateAudioURL(for: id).appendingPathExtension("part")
                 // One automatic retry with a fresh stream URL: a burst of downloads (Download
                 // All) occasionally hits a transient network or throttling error.
                 var attempt = 0
@@ -194,12 +204,16 @@ final class DownloadManager: ObservableObject {
                 }
                 guard let (result, bytes) = fetched else { throw DownloadError.invalidURL }
 
-                let finalURL = self.audioURL(for: id)
-                try? FileManager.default.removeItem(at: finalURL)
-                try FileManager.default.moveItem(at: partURL, to: finalURL)
-                let remuxed = await Self.remux(fileAt: finalURL)
-                let finalBytes = Self.fileSize(finalURL) ?? bytes
+                // Finish the file privately, so only complete songs show up in Files.
+                let finishedURL = self.privateAudioURL(for: id)
+                try? FileManager.default.removeItem(at: finishedURL)
+                try FileManager.default.moveItem(at: partURL, to: finishedURL)
                 await self.saveArtwork(from: item.thumbnailUrl, id: id)
+                let remuxed = await Self.remux(fileAt: finishedURL, tags: SongFiles.tags(
+                    title: item.title, artists: item.artists, album: item.album, artwork: self.localArtworkURL(for: id)
+                ))
+                let finalBytes = Self.fileSize(finishedURL) ?? bytes
+                let filePath = SongFiles.publish(finishedURL, id: id, title: item.title, artists: item.artists)
 
                 let song = DownloadedSong(
                     id: id,
@@ -210,7 +224,9 @@ final class DownloadManager: ObservableObject {
                     thumbnailUrl: item.thumbnailUrl,
                     byteCount: finalBytes,
                     downloadedAt: Date(),
-                    remuxed: remuxed
+                    remuxed: remuxed,
+                    tagged: remuxed,
+                    filePath: filePath
                 )
                 self.songs.removeAll { $0.id == id }
                 self.songs.insert(song, at: 0)
@@ -218,11 +234,11 @@ final class DownloadManager: ObservableObject {
                 self.saveIndex()
                 NSLog("[TuneUpDownload] done id=\(id) bytes=\(bytes) client=\(result.sourceClient) mime=\(result.mimeType)")
             } catch is CancellationError {
-                try? FileManager.default.removeItem(at: self.audioURL(for: id).appendingPathExtension("part"))
+                try? FileManager.default.removeItem(at: self.privateAudioURL(for: id).appendingPathExtension("part"))
                 self.states[id] = nil
                 NSLog("[TuneUpDownload] cancelled id=\(id)")
             } catch {
-                try? FileManager.default.removeItem(at: self.audioURL(for: id).appendingPathExtension("part"))
+                try? FileManager.default.removeItem(at: self.privateAudioURL(for: id).appendingPathExtension("part"))
                 self.states[id] = .failed(message: error.localizedDescription)
                 NSLog("[TuneUpDownload] failed id=\(id): \(error.localizedDescription)")
             }
@@ -242,7 +258,9 @@ final class DownloadManager: ObservableObject {
 
     func delete(_ id: String) {
         cancel(id)
-        try? FileManager.default.removeItem(at: audioURL(for: id))
+        if let song = songs.first(where: { $0.id == id }) {
+            try? FileManager.default.removeItem(at: audioURL(for: song))
+        }
         try? FileManager.default.removeItem(at: artworkURL(for: id))
         songs.removeAll { $0.id == id }
         states[id] = nil
@@ -343,7 +361,12 @@ final class DownloadManager: ObservableObject {
 
     // MARK: - Storage
 
-    private func audioURL(for id: String) -> URL {
+    private func audioURL(for song: DownloadedSong) -> URL {
+        song.filePath.map(SongFiles.url(forPath:)) ?? privateAudioURL(for: song.id)
+    }
+
+    /// Where a song is downloaded and finished before it moves to the Files folder.
+    private func privateAudioURL(for id: String) -> URL {
         directory.appendingPathComponent("\(id).m4a")
     }
 
@@ -358,24 +381,69 @@ final class DownloadManager: ObservableObject {
     private func loadIndex() {
         guard let data = try? Data(contentsOf: indexURL),
               let decoded = try? JSONDecoder().decode([DownloadedSong].self, from: data) else { return }
-        // Drop entries whose audio file has gone missing.
-        songs = decoded.filter { FileManager.default.fileExists(atPath: audioURL(for: $0.id).path) }
-        remuxLegacyDownloads()
+        songs = decoded
+        moveOlderDownloadsToFiles()
+        syncWithFilesFolder()
+        updateOlderDownloads()
     }
 
-    /// One-time fix-up for songs downloaded before remuxing existed.
-    private func remuxLegacyDownloads() {
-        let pending = songs.filter { $0.remuxed != true }.map(\.id)
+    /// Older versions kept audio in the app's private folder; move it where Files can show it.
+    private func moveOlderDownloadsToFiles() {
+        var moved = songs
+        for index in moved.indices where moved[index].filePath == nil {
+            let song = moved[index]
+            let url = privateAudioURL(for: song.id)
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            moved[index].filePath = SongFiles.publish(url, id: song.id, title: song.title, artists: song.artists)
+        }
+        guard moved != songs else { return }
+        NSLog("[TuneUpDownload] moved \(zip(moved, songs).filter { $0.filePath != $1.filePath }.count) songs to the Files folder")
+        songs = moved
+        saveIndex()
+    }
+
+    /// Songs can be renamed, moved or deleted in the Files app: follow the first two, and drop
+    /// songs whose file is gone.
+    func syncWithFilesFolder() {
+        func exists(_ song: DownloadedSong) -> Bool {
+            FileManager.default.fileExists(atPath: audioURL(for: song).path)
+        }
+        guard !songs.allSatisfy(exists) else { return }
+        let found = SongFiles.findAll()
+        songs = songs.compactMap { song in
+            if exists(song) { return song }
+            guard let path = found[song.id] else {
+                NSLog("[TuneUpDownload] file deleted for id=\(song.id)")
+                try? FileManager.default.removeItem(at: artworkURL(for: song.id))
+                return nil
+            }
+            var song = song
+            song.filePath = path
+            return song
+        }
+        saveIndex()
+    }
+
+    /// One-time fix-up for songs downloaded before remuxing or tagging existed.
+    private func updateOlderDownloads() {
+        let pending = songs.filter { $0.remuxed != true || $0.tagged != true }.map(\.id)
         guard !pending.isEmpty else { return }
         Task { [weak self] in
             for id in pending {
                 guard let self else { return }
-                let url = self.audioURL(for: id)
-                let ok = await Self.remux(fileAt: url)
+                // Don't swap the file of the song that's playing; the next launch updates it.
+                guard id != SearchViewModel.shared.currentItem?.id,
+                      let song = self.songs.first(where: { $0.id == id }) else { continue }
+                let url = self.audioURL(for: song)
+                let ok = await Self.remux(fileAt: url, tags: SongFiles.tags(
+                    title: song.title, artists: song.artists, album: song.album, artwork: self.localArtworkURL(for: id)
+                ))
+                if ok { SongFiles.mark(url, id: id) } // It's a new file, without the old one's attributes.
                 guard let index = self.songs.firstIndex(where: { $0.id == id }) else { continue }
-                self.songs[index].remuxed = ok
+                self.songs[index].remuxed = ok || song.remuxed == true
+                self.songs[index].tagged = ok
                 if let size = Self.fileSize(url) { self.songs[index].byteCount = size }
-                NSLog("[TuneUpDownload] remux legacy id=\(id) ok=\(ok)")
+                NSLog("[TuneUpDownload] updated older download id=\(id) ok=\(ok)")
             }
             self?.saveIndex()
         }
@@ -383,18 +451,20 @@ final class DownloadManager: ObservableObject {
 
     // MARK: - Remux
 
-    /// Rewrites a fragmented (DASH) MP4 as a regular .m4a in place, without re-encoding.
+    /// Rewrites a fragmented (DASH) MP4 as a regular .m4a in place, without re-encoding, and
+    /// stores `tags` in it.
     /// Returns false (and leaves the original untouched) if the export fails.
-    nonisolated static func remux(fileAt url: URL) async -> Bool {
+    nonisolated static func remux(fileAt url: URL, tags: [AVMetadataItem]) async -> Bool {
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
             return false
         }
-        let tempURL = url.deletingLastPathComponent()
+        let tempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("remux-\(UUID().uuidString).m4a")
         export.outputURL = tempURL
         export.outputFileType = .m4a
         export.shouldOptimizeForNetworkUse = false
+        export.metadata = tags
 
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             export.exportAsynchronously { continuation.resume() }
@@ -483,7 +553,7 @@ struct DownloadButton: View {
 
 /// Offline library: downloaded songs, tap to play, swipe to delete.
 struct DownloadsListView: View {
-    let onPlay: (SearchItem) -> Void
+    @ObservedObject var viewModel: SearchViewModel
     @ObservedObject private var manager = DownloadManager.shared
 
     var body: some View {
@@ -498,13 +568,14 @@ struct DownloadsListView: View {
                 Section {
                     ForEach(manager.songs) { song in
                         Button {
-                            onPlay(song.searchItem)
+                            viewModel.play(song.searchItem, from: manager.songs.map(\.searchItem))
                         } label: {
                             HStack(spacing: 12) {
                                 DownloadedArtwork(song: song)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(song.title)
                                         .font(.headline)
+                                        .foregroundStyle(isCurrent(song) ? Color.accentColor : Color.primary)
                                         .lineLimit(2)
                                     if !song.subtitle.isEmpty {
                                         Text(song.subtitle)
@@ -514,10 +585,17 @@ struct DownloadsListView: View {
                                     }
                                 }
                                 Spacer(minLength: 8)
+                                if isCurrent(song) {
+                                    Image(systemName: "speaker.wave.2.fill")
+                                        .foregroundStyle(Color.accentColor)
+                                        .accessibilityLabel("Now playing")
+                                }
                             }
                             .padding(.vertical, 6)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .songContextMenu(song.searchItem, viewModel: viewModel)
                     }
                     .onDelete { offsets in
                         for id in offsets.map({ manager.songs[$0].id }) {
@@ -530,6 +608,12 @@ struct DownloadsListView: View {
             }
             .listStyle(.plain)
         }
+    }
+}
+
+private extension DownloadsListView {
+    func isCurrent(_ song: DownloadedSong) -> Bool {
+        viewModel.selectedPlaybackItem?.id == song.id
     }
 }
 

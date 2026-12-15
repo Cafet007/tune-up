@@ -4,13 +4,38 @@ import Foundation
 /// Shared by the app and the widget extension (compiled into both targets). The app writes
 /// what's playing into the App Group container; the widget reads it.
 enum TuneUpShared {
-    static let appGroup = "group.com.sergelen.TuneUp"
+    private static let baseAppGroup = "group.com.sergelen.TuneUp"
+    /// The group this copy was signed with. SideStore and AltStore add the team id to the name
+    /// when they re-sign the app, so the real name is read from the provisioning profile.
+    /// The simulator has no profile and uses the plain name.
+    static let appGroup = signedAppGroup(base: baseAppGroup) ?? baseAppGroup
+
     static let nowPlayingWidgetKind = "NowPlayingWidget"
+    static let playPauseControlKind = "PlayPauseControl"
+    static let nextSongControlKind = "NextSongControl"
+    static let previousSongControlKind = "PreviousSongControl"
     /// Opens Now Playing in the app.
     static let nowPlayingURL = URL(string: "tuneup://now-playing")!
 
     static var containerURL: URL? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
+    }
+
+    private static func signedAppGroup(base: String) -> String? {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return appGroup(inProfile: data, base: base)
+    }
+
+    /// A provisioning profile is a signed container around an XML property list.
+    static func appGroup(inProfile data: Data, base: String) -> String? {
+        guard let start = data.range(of: Data("<?xml".utf8)),
+              let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex),
+              let plist = try? PropertyListSerialization.propertyList(
+                from: data[start.lowerBound..<end.upperBound], format: nil) as? [String: Any],
+              let entitlements = plist["Entitlements"] as? [String: Any],
+              let groups = entitlements["com.apple.security.application-groups"] as? [String] else { return nil }
+        return groups.first { $0 == base } ?? groups.first { $0.hasPrefix(base + ".") }
     }
 }
 
@@ -36,6 +61,11 @@ struct NowPlayingSnapshot: Codable, Equatable {
         guard duration > 0 else { return 0 }
         let position = isPlaying ? date.timeIntervalSince(startDate) : elapsed
         return min(1, max(0, position / duration))
+    }
+
+    /// False once the song should have ended, in case the app was closed while playing.
+    var isStillPlaying: Bool {
+        isPlaying && (duration <= 0 || endDate > Date())
     }
 
     private static var fileURL: URL? {

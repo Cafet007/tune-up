@@ -315,6 +315,14 @@ final class SearchViewModel: ObservableObject {
             case .one: return .off
             }
         }
+
+        var label: String {
+            switch self {
+            case .off: return "Repeat off"
+            case .all: return "Repeat all"
+            case .one: return "Repeat one"
+            }
+        }
     }
 
     /// Queue order before shuffling, restored when shuffle is turned off.
@@ -406,7 +414,15 @@ final class SearchViewModel: ObservableObject {
         loadAndPlay(item)
     }
 
-    /// Plays `items` from a random song with shuffle mode on (Library's Shuffle button).
+    /// Plays `items` from the top in the order shown, turning shuffle mode off.
+    func playInOrder(_ items: [SearchItem]) {
+        guard let first = items.first else { return }
+        isShuffled = false
+        unshuffledQueue = nil
+        play(first, from: items)
+    }
+
+    /// Plays `items` from a random song with shuffle mode on.
     func playShuffled(_ items: [SearchItem]) {
         guard let first = items.randomElement() else { return }
         isShuffled = true
@@ -544,22 +560,30 @@ final class SearchViewModel: ObservableObject {
     }
 
     func playNextInQueue(_ item: SearchItem) {
-        guard let queueIndex else {
-            play(item, from: [item])
-            return
-        }
-        removeFromQueueIfUpcoming(item.id)
-        queue.insert(item, at: queueIndex + 1)
-        saveSession(force: true)
+        insertUpcoming([item], atEnd: false)
     }
 
     func addToQueue(_ item: SearchItem) {
-        guard queueIndex != nil else {
-            play(item, from: [item])
+        insertUpcoming([item], atEnd: true)
+    }
+
+    /// Queues `items` in order: last, or right after the current song. With `previous` (a song
+    /// just added this way), right after that one, so songs added one by one keep their order.
+    /// Songs already waiting in the queue move instead of appearing twice.
+    func insertUpcoming(_ items: [SearchItem], atEnd: Bool, after previous: String? = nil) {
+        guard let first = items.first else { return }
+        guard let queueIndex else {
+            play(first, from: items)
             return
         }
-        removeFromQueueIfUpcoming(item.id)
-        queue.append(item)
+        var seen = Set<String>()
+        let added = items.filter { seen.insert($0.id).inserted }
+        var upcoming = queue[(queueIndex + 1)...].filter { !seen.contains($0.id) }
+        let position = atEnd
+            ? upcoming.count
+            : upcoming.firstIndex { $0.id == previous }.map { $0 + 1 } ?? 0
+        upcoming.insert(contentsOf: added, at: position)
+        queue = Array(queue[...queueIndex]) + upcoming
         saveSession(force: true)
     }
 
@@ -568,12 +592,6 @@ final class SearchViewModel: ObservableObject {
         queue.remove(at: index)
         if index < queueIndex { self.queueIndex = queueIndex - 1 }
         saveSession(force: true)
-    }
-
-    private func removeFromQueueIfUpcoming(_ id: String) {
-        guard let queueIndex,
-              let existing = queue.indices.dropFirst(queueIndex + 1).first(where: { queue[$0].id == id }) else { return }
-        queue.remove(at: existing)
     }
 
     /// Start the given item: offline file if downloaded, otherwise stream.
@@ -749,7 +767,7 @@ final class SearchViewModel: ObservableObject {
             requiresNTransform: false
         )
         playbackResult = synthetic
-        updateNowPlayingMetadata(item: item, result: synthetic)
+        updateNowPlayingMetadata(item: item, durationText: synthetic.durationText)
         iframePlayer.loadVideo(videoId: item.id, autoplay: !pausedWhileLoading)
         pausedWhileLoading = false
         NSLog("[TuneUpIframe] loadVideo id=\(item.id)")
@@ -802,7 +820,7 @@ final class SearchViewModel: ObservableObject {
             return
         }
         registerRemoteCommandsIfNeeded()
-        updateNowPlayingMetadata(item: item, result: result)
+        updateNowPlayingMetadata(item: item, durationText: result.durationText)
         // Precise timing makes AVFoundation scan the file instead of estimating its
         // duration, which matters for downloads still in fragmented (DASH) form.
         let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
@@ -876,7 +894,7 @@ final class SearchViewModel: ObservableObject {
             return
         }
         registerRemoteCommandsIfNeeded()
-        updateNowPlayingMetadata(item: item, result: result)
+        updateNowPlayingMetadata(item: item, durationText: result.durationText)
         configureAndPlay(AVPlayerItem(url: audioURL))
     }
 
@@ -1120,7 +1138,7 @@ final class SearchViewModel: ObservableObject {
 
         registerRemoteCommandsIfNeeded()
         if let item = selectedPlaybackItem {
-            updateNowPlayingMetadata(item: item, result: result)
+            updateNowPlayingMetadata(item: item, durationText: result.durationText)
         }
 
         Task { [weak self] in
@@ -1203,18 +1221,10 @@ final class SearchViewModel: ObservableObject {
             Task { @MainActor in self.seek(to: event.positionTime) }
             return .success
         }
-        center.skipForwardCommand.preferredIntervals = [15]
-        center.skipForwardCommand.addTarget { [weak self] _ in
-            guard let self else { return .commandFailed }
-            Task { @MainActor in self.skip(by: 15) }
-            return .success
-        }
-        center.skipBackwardCommand.preferredIntervals = [15]
-        center.skipBackwardCommand.addTarget { [weak self] _ in
-            guard let self else { return .commandFailed }
-            Task { @MainActor in self.skip(by: -15) }
-            return .success
-        }
+        // Control Center, the Lock Screen and the car have one pair of buttons beside Play. If the
+        // 15 s skip commands are on, they take that spot and Next / Previous disappear.
+        center.skipForwardCommand.isEnabled = false
+        center.skipBackwardCommand.isEnabled = false
         center.nextTrackCommand.isEnabled = true
         center.nextTrackCommand.addTarget { [weak self] _ in
             guard let self else { return .commandFailed }
@@ -1230,7 +1240,22 @@ final class SearchViewModel: ObservableObject {
     }
 
     private func resumeFromRemote() {
-        if let player { player.play() } else { iframePlayer.play() }
+        if let player {
+            player.play()
+        } else if !isIframeActive, !isResolvingPlayback, currentItem != nil {
+            togglePlayback() // Restored session: nothing is loaded yet, so load the song.
+        } else {
+            iframePlayer.play()
+        }
+    }
+
+    /// Shows the restored song in the car (mini player, Now Playing) before anything has
+    /// played, and lets the car's Play button start it.
+    func prepareForCarPlay() {
+        registerRemoteCommandsIfNeeded()
+        guard player == nil, !isIframeActive, !isResolvingPlayback, let item = currentItem else { return }
+        updateNowPlayingMetadata(item: item, durationText: item.duration)
+        MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsedSeconds
     }
 
     private func pauseFromRemote() {
@@ -1280,14 +1305,14 @@ final class SearchViewModel: ObservableObject {
         seek(to: (current.isFinite ? current : 0) + deltaSeconds)
     }
 
-    private func updateNowPlayingMetadata(item: SearchItem, result: PlaybackResolveResult) {
+    private func updateNowPlayingMetadata(item: SearchItem, durationText: String?) {
         var info: [String: Any] = [:]
         info[MPMediaItemPropertyTitle] = item.title
         if !item.subtitle.isEmpty {
             info[MPMediaItemPropertyArtist] = item.subtitle
             info[MPMediaItemPropertyAlbumTitle] = item.subtitle
         }
-        if let durationSeconds = Self.parseDurationSeconds(result.durationText) {
+        if let durationSeconds = Self.parseDurationSeconds(durationText) {
             info[MPMediaItemPropertyPlaybackDuration] = durationSeconds
         }
         info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
@@ -1303,12 +1328,13 @@ final class SearchViewModel: ObservableObject {
 
         if let urlString = item.thumbnailUrl, urlString != nowPlayingArtworkURLString {
             nowPlayingArtworkURLString = urlString
-            loadNowPlayingArtwork(from: urlString)
+            loadNowPlayingArtwork(from: urlString, localURL: DownloadManager.shared.localArtworkURL(for: item.id))
         }
     }
 
-    private func loadNowPlayingArtwork(from urlString: String) {
-        guard let url = URL(string: urlString) else { return }
+    /// `localURL` is a downloaded song's saved artwork, so it also shows offline.
+    private func loadNowPlayingArtwork(from urlString: String, localURL: URL?) {
+        guard let url = localURL ?? URL(string: urlString) else { return }
         Task { [weak self] in
             do {
                 let (data, _) = try await URLSession.shared.data(from: url)

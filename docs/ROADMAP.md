@@ -4,9 +4,10 @@
 
 - Search
 - Streaming playback (VISIONOS HLS → AVPlayer) with background audio and lock-screen controls
-- Queue: next/previous, auto-advance, Play Next, Add to Queue
+- Queue: next/previous, auto-advance, Play Next, Add to Queue, Add Songs from the queue
 - Library: liked, recently played, downloads
-- Offline downloads
+- Offline downloads, visible in the Files app
+- Home Screen, Lock Screen and Control Center widgets
 - Session restore
 - Settings: streaming quality, storage and history management
 
@@ -26,7 +27,7 @@
 
 - Lyrics
 - Sign-in for age-restricted and private content
-- Widgets and Siri shortcuts
+- Siri shortcuts
 - Listening stats
 - Equalizer
 

@@ -28,11 +28,16 @@ Swift calls it through callback-style services (`SearchService`,
 | `CarPlaySceneDelegate.swift` | CarPlay scene: Library / Up Next tabs, Now Playing shuffle and repeat, list artwork |
 | `ContentView.swift` | Tab layout, search screen, and `SearchViewModel`: playback, queue, session restore, Now Playing info, remote commands |
 | `NowPlayingView.swift` | Mini player bar, Now Playing screen, shared long-press song menu |
-| `LibraryViews.swift` | Library tab (Liked / Recent / Downloads) and Settings tab |
+| `AddSongsSheet.swift` | Add Songs from the queue: browse or search the library and YouTube |
+| `LibraryViews.swift` | Library tab (Liked / Recent / Downloads), the Play / Shuffle / More row shared with playlists, and Settings tab |
 | `LibraryStore.swift` | Liked songs, history, saved session (JSON), `AppSettings` |
 | `PlaylistStore.swift` | Local playlists (JSON), YouTube import / refresh via `PlaylistService` |
 | `PlaylistViews.swift` | Library → Playlists, playlist detail, Import from YouTube sheet, Add to Playlist menu |
 | `DownloadManager.swift` | Offline downloads: resolve, chunked fetch, storage, download button and list |
+| `SongFiles.swift` | Downloaded audio in the Files app: file names, tags, following renames and moves |
+| `NowPlayingShared.swift` | Compiled into the app and the widget: what's playing, App Group lookup, button intents |
+| `WidgetBridge.swift` | Sends player changes to the widget and controls, and runs their buttons |
+| `../TuneUpWidgets/` | Now Playing widget; Previous, Play / Pause and Next buttons for Control Center (iOS 18+) |
 | `YouTubeIframePlayer.swift` | Hidden WKWebView player, last-resort fallback (foreground only) |
 | `CipherService.swift` | Experimental signature / n-transform code, not on the active path |
 
@@ -49,10 +54,18 @@ Details and failure modes are in [PLAYBACK.md](PLAYBACK.md).
 
 ### Storage
 
-All under the app's `Application Support` directory:
+Downloaded audio is in `Documents/` as `Artist - Title.m4a`, with title, artist and artwork
+tags. The Files app shows it as On My iPhone → TuneUp. An extended attribute holds the video
+id, so the app can follow a song that is renamed or moved to a subfolder. Deleting the file
+removes the download.
+
+Everything else is under `Application Support/`:
 
 - `Library/liked.json`, `Library/recent.json`, `Library/session.json`, `Library/playlists.json`
-- `Downloads/<videoId>.m4a`, `Downloads/<videoId>.jpg`, `Downloads/index.json` (excluded from iCloud backup)
+- `Downloads/index.json`, `Downloads/<videoId>.jpg`, and downloads in progress. Older versions
+  kept the audio here; it moves to `Documents/` at launch. (Downloads are excluded from iCloud backup.)
+- App Group container: `now-playing.json` and artwork for the widget. SideStore renames the group
+  when it re-signs the app, so `TuneUpShared.appGroup` reads the name from the provisioning profile.
 - Settings in `UserDefaults` (`streamQuality`)
 
 ## Technology choices

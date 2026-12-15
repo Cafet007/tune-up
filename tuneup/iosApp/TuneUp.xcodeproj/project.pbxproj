@@ -26,6 +26,9 @@
 		57D9E7A1B2C3D4E5F6000014 /* NowPlayingWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57D9E7A1B2C3D4E5F6000004 /* NowPlayingWidget.swift */; };
 		57D9E7A1B2C3D4E5F6000015 /* NowPlayingShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57D9E7A1B2C3D4E5F6000001 /* NowPlayingShared.swift */; };
 		57D9E7A1B2C3D4E5F6000016 /* TuneUpWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 57D9E7A1B2C3D4E5F6000007 /* TuneUpWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		57D9E7A1B2C3D4E5F6000032 /* PlaybackControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57D9E7A1B2C3D4E5F6000031 /* PlaybackControls.swift */; };
+		57D9E7A1B2C3D4E5F6000034 /* SongFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57D9E7A1B2C3D4E5F6000033 /* SongFiles.swift */; };
+		57D9E7A1B2C3D4E5F6000036 /* AddSongsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57D9E7A1B2C3D4E5F6000035 /* AddSongsSheet.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -53,6 +56,9 @@
 		57D9E7A1B2C3D4E5F6000005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		57D9E7A1B2C3D4E5F6000006 /* TuneUpWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TuneUpWidgets.entitlements; sourceTree = "<group>"; };
 		57D9E7A1B2C3D4E5F6000007 /* TuneUpWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TuneUpWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		57D9E7A1B2C3D4E5F6000031 /* PlaybackControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackControls.swift; sourceTree = "<group>"; };
+		57D9E7A1B2C3D4E5F6000033 /* SongFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongFiles.swift; sourceTree = "<group>"; };
+		57D9E7A1B2C3D4E5F6000035 /* AddSongsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddSongsSheet.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -103,6 +109,8 @@
 				11A11111222B333344444005 /* YouTubeIframePlayer.swift */,
 				57D9E7A1B2C3D4E5F6000001 /* NowPlayingShared.swift */,
 				57D9E7A1B2C3D4E5F6000002 /* WidgetBridge.swift */,
+				57D9E7A1B2C3D4E5F6000033 /* SongFiles.swift */,
+				57D9E7A1B2C3D4E5F6000035 /* AddSongsSheet.swift */,
 				57D9E7A1B2C3D4E5F6000008 /* TuneUpDevice.entitlements */,
 				7A1B2C3D4E5F60718293A401 /* PlaylistStore.swift */,
 				7A1B2C3D4E5F60718293A403 /* PlaylistViews.swift */,
@@ -136,6 +144,7 @@
 			children = (
 				57D9E7A1B2C3D4E5F6000003 /* TuneUpWidgetsBundle.swift */,
 				57D9E7A1B2C3D4E5F6000004 /* NowPlayingWidget.swift */,
+				57D9E7A1B2C3D4E5F6000031 /* PlaybackControls.swift */,
 				57D9E7A1B2C3D4E5F6000005 /* Info.plist */,
 				57D9E7A1B2C3D4E5F6000006 /* TuneUpWidgets.entitlements */,
 			);
@@ -348,6 +357,8 @@
 				CA4B1A70C0DE000000000002 /* CarPlaySceneDelegate.swift in Sources */,
 				57D9E7A1B2C3D4E5F6000011 /* NowPlayingShared.swift in Sources */,
 				57D9E7A1B2C3D4E5F6000012 /* WidgetBridge.swift in Sources */,
+				57D9E7A1B2C3D4E5F6000034 /* SongFiles.swift in Sources */,
+				57D9E7A1B2C3D4E5F6000036 /* AddSongsSheet.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -365,6 +376,7 @@
 			files = (
 				57D9E7A1B2C3D4E5F6000013 /* TuneUpWidgetsBundle.swift in Sources */,
 				57D9E7A1B2C3D4E5F6000014 /* NowPlayingWidget.swift in Sources */,
+				57D9E7A1B2C3D4E5F6000032 /* PlaybackControls.swift in Sources */,
 				57D9E7A1B2C3D4E5F6000015 /* NowPlayingShared.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

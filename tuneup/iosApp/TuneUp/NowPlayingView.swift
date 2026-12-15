@@ -118,7 +118,9 @@ struct NowPlayingView: View {
         .environment(\.colorScheme, .dark)
         .sheet(isPresented: $isQueuePresented) {
             QueueSheet(viewModel: viewModel)
-                .presentationDetents([.medium, .large])
+                // Taller than .medium: the control bar needs room, and reordering needs
+                // a few songs in view.
+                .presentationDetents([.fraction(0.68), .large])
                 .presentationDragIndicator(.visible)
         }
         .newPlaylistAlert(isPresented: $isCreatingPlaylist, adding: viewModel.selectedPlaybackItem)
@@ -390,7 +392,7 @@ struct NowPlayingView: View {
             toggleButton(
                 viewModel.repeatMode == .one ? "repeat.1" : "repeat",
                 isOn: viewModel.repeatMode != .off,
-                label: repeatLabel
+                label: viewModel.repeatMode.label
             ) {
                 viewModel.cycleRepeatMode()
             }
@@ -410,14 +412,6 @@ struct NowPlayingView: View {
             .accessibilityLabel("Up Next")
         }
         .foregroundStyle(.white.opacity(0.85))
-    }
-
-    private var repeatLabel: String {
-        switch viewModel.repeatMode {
-        case .off: return "Repeat off"
-        case .all: return "Repeat all"
-        case .one: return "Repeat one"
-        }
     }
 
     private func toggleButton(
@@ -558,6 +552,7 @@ private final class ScrubDrag: ObservableObject {
 private struct QueueSheet: View {
     @ObservedObject var viewModel: SearchViewModel
     @Environment(\.dismiss) private var dismiss
+    @State private var isAddingSongs = false
 
     var body: some View {
         NavigationStack {
@@ -589,7 +584,7 @@ private struct QueueSheet: View {
                             }
                         }
                     } else {
-                        Text("Nothing queued. Long-press a song to add it.")
+                        Text("Nothing queued. Tap + to add songs.")
                             .foregroundStyle(.secondary)
                     }
                 } header: {
@@ -603,6 +598,7 @@ private struct QueueSheet: View {
                 }
             }
             .accessibilityIdentifier("queueList")
+            .safeAreaInset(edge: .bottom, spacing: 0) { controls }
             .navigationTitle("Queue")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -612,6 +608,13 @@ private struct QueueSheet: View {
                     }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        isAddingSongs = true
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("Add Songs")
+                    .accessibilityIdentifier("addSongs")
                     EditButton()
                     Button {
                         dismiss()
@@ -623,6 +626,51 @@ private struct QueueSheet: View {
                 }
             }
         }
+        .sheet(isPresented: $isAddingSongs) {
+            AddSongsSheet(viewModel: viewModel)
+        }
+    }
+
+    private var controls: some View {
+        HStack {
+            control("shuffle", label: viewModel.isShuffled ? "Shuffle on" : "Shuffle off", id: "queueShuffle") {
+                viewModel.toggleShuffle()
+            }
+            .foregroundStyle(viewModel.isShuffled ? Color.accentColor : Color.secondary)
+            Spacer()
+            control("backward.fill", label: "Previous", id: "queuePrevious") { viewModel.playPrevious() }
+            Spacer()
+            control(viewModel.isPlaying ? "pause.fill" : "play.fill", size: 28,
+                    label: viewModel.isPlaying ? "Pause" : "Play", id: "queuePlayPause") {
+                viewModel.togglePlayback()
+            }
+            Spacer()
+            control("forward.fill", label: "Next", id: "queueNext") { viewModel.playNext() }
+                .disabled(!viewModel.hasNext && viewModel.repeatMode != .all)
+            Spacer()
+            control(viewModel.repeatMode == .one ? "repeat.1" : "repeat",
+                    label: viewModel.repeatMode.label, id: "queueRepeat") {
+                viewModel.cycleRepeatMode()
+            }
+            .foregroundStyle(viewModel.repeatMode == .off ? Color.secondary : Color.accentColor)
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 6)
+        .background(.bar)
+    }
+
+    private func control(
+        _ symbol: String, size: CGFloat = 20, label: String, id: String, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size, weight: .semibold))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableButtonStyle())
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(id)
     }
 
     private struct Entry: Identifiable {

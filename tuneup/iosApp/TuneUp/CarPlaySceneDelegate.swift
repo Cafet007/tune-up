@@ -108,6 +108,10 @@ private final class CarPlayCoordinator: NSObject, CPNowPlayingTemplateObserver {
         nowPlaying.add(self)
         nowPlaying.upNextTitle = "Up Next"
         nowPlaying.updateNowPlayingButtons([shuffleButton, repeatButton])
+        if #available(iOS 27.0, *) {
+            nowPlaying.allowsMiniPlayer = true
+        }
+        viewModel.prepareForCarPlay()
 
         refreshLists()
         refreshNowPlayingButtons()

@@ -113,6 +113,10 @@ final class WidgetBridge {
 
     private func reload() {
         WidgetCenter.shared.reloadTimelines(ofKind: TuneUpShared.nowPlayingWidgetKind)
+        if #available(iOS 18.0, *) {
+            // Next and Previous always look the same; only Play / Pause changes.
+            ControlCenter.shared.reloadControls(ofKind: TuneUpShared.playPauseControlKind)
+        }
     }
 
     /// A small JPEG in the shared container (widgets can't fetch from the network quickly).
@@ -140,7 +144,7 @@ final class WidgetBridge {
     }
 
     /// Center-crops to a square (YouTube thumbnails are 16:9) and scales down.
-    nonisolated private static func squareThumbnail(_ image: UIImage, side: CGFloat) -> UIImage? {
+    nonisolated static func squareThumbnail(_ image: UIImage, side: CGFloat) -> UIImage? {
         let size = image.size
         let edge = min(size.width, size.height)
         guard edge > 0 else { return nil }

@@ -97,12 +97,21 @@ configuration. The simulator does not check that Apple granted it.
    - Tapping a song starts it and opens Now Playing; the rest of the list is in
      Up Next (Up Next tab, or the Up Next button on Now Playing).
    - Shuffle and repeat buttons on Now Playing change the phone's queue / repeat mode.
+   - On iOS 27, the mini player shows over the lists, also for a restored song before it plays.
    - Liking, downloading or playing a song on the phone updates the CarPlay lists.
 4. Logs: `[TuneUpCarPlay] connected`, `templates ready …`, `disconnected`
    (`xcrun simctl spawn $SIM log stream --predicate 'eventMessage CONTAINS "TuneUpCarPlay"'`).
 
 Screenshots of the CarPlay screen: `xcrun simctl io $SIM screenshot --display=<id> car.png`
 (`xcrun simctl io $SIM enumerate` lists the display ids once the CarPlay window is open).
+
+### In the car without the CarPlay entitlement
+
+These work with a free Apple ID:
+
+- The small TuneUp widget, on CarPlay's widget screen (iOS 26+): on the iPhone, Settings →
+  General → CarPlay → your car → Widgets. Its buttons need a touchscreen.
+- The car's own Now Playing screen, with Next and Previous.
 
 ### Real car (needs Apple approval)
 
@@ -126,6 +135,11 @@ a real iPhone TuneUp does not appear in CarPlay until:
 - [ ] Search and play a song; the Now Playing format shows `application/x-mpegURL`
 - [ ] Lock the phone; playback continues; lock-screen title, artwork and controls work
 - [ ] Next / previous from the app and the lock screen; auto-advance at song end
+- [ ] Control Center and Lock Screen player show Next / Previous, not 15 s skip (not in the simulator)
+- [ ] Control Center → + → Add a Control → TuneUp: Previous, Play / Pause and Next work
+- [ ] Downloaded songs show in Files → On My iPhone → TuneUp; renaming one keeps it in the app, deleting one removes it
+- [ ] Liked, Recent, Downloads and playlists: Play starts from the top in order, Shuffle turns shuffle on, ⋯ queues the whole list
+- [ ] Queue → +: songs tapped with Play Next play next, in the order they were tapped
 - [ ] Like a song; it appears in Library → Liked
 - [ ] Download a song; with Airplane Mode on, it plays from Library → Downloads
 - [ ] Kill and relaunch the app; the last song and position are restored
