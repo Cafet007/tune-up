@@ -93,6 +93,46 @@ final class TuneUpUITests: XCTestCase {
         XCTAssertLessThan(later, afterSeek + 10, "position jumped after seeking")
     }
 
+    /// A real finger rarely lands on the slider's small thumb: a drag that starts elsewhere
+    /// on the bar (here, from 25 % to 70 %) must still seek on the first try.
+    private func dragScrubberOffThumb(from start: CGFloat = 0.25, to end: CGFloat = 0.7) {
+        let slider = app.sliders["scrubber"]
+        let from = slider.coordinate(withNormalizedOffset: CGVector(dx: start, dy: 0.5))
+        let to = slider.coordinate(withNormalizedOffset: CGVector(dx: end, dy: 0.5))
+        from.press(forDuration: 0.05, thenDragTo: to)
+    }
+
+    func testScrubberDragStartingOffThumbSeeksFirstTime() {
+        launchPlaying()
+        pause(2)
+        XCTAssertLessThan(elapsed / (elapsed + remaining), 0.1)
+        dragScrubberOffThumb()
+        pause(1.5)
+        let total = elapsed + remaining
+        let afterSeek = elapsed
+        XCTAssertEqual(afterSeek / total, 0.7, accuracy: 0.06, "first drag didn't seek (\(afterSeek)/\(total))")
+        pause(3)
+        XCTAssertGreaterThan(elapsed, afterSeek + 1, "snapped back or froze after the drag")
+        XCTAssertLessThan(elapsed, afterSeek + 10)
+    }
+
+    /// Same on the iframe fallback, whose seeks take a moment to land: no snapping back.
+    func testScrubberDragOnIframeFallbackStays() {
+        app.launchEnvironment["TUNEUP_FORCE_IFRAME"] = "1"
+        launchPlaying()
+        pause(2)
+        dragScrubberOffThumb(to: 0.6)
+        let total = elapsed + remaining
+        for _ in 0..<8 {
+            pause(0.5)
+            XCTAssertEqual(elapsed / total, 0.6, accuracy: 0.08, "position snapped back after seeking (\(elapsed)/\(total))")
+        }
+        waitUntil(timeout: 20, "iframe stopped playing after seek") { playPause.label == "Pause" }
+        let t = elapsed
+        pause(3)
+        XCTAssertGreaterThan(elapsed, t + 1, "iframe not playing on from the new spot")
+    }
+
     func testSkipForwardAndBack() {
         launchPlaying()
         pause(2)

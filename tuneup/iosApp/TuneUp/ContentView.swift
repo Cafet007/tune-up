@@ -294,6 +294,9 @@ final class SearchViewModel: ObservableObject {
     private var activeSeeks = 0
     /// The iframe player reports its old position briefly after a seek; ignore ticks until then.
     private var ignoreIframeTicksUntil = Date.distantPast
+    /// Where the last iframe seek is headed: ticks still reporting the old spot (the video
+    /// is buffering at the new one) are ignored until it arrives, so the slider doesn't snap back.
+    private var iframeSeekTarget: Double?
     @Published var repeatMode: RepeatMode = .off
     @Published private(set) var isShuffled = false
     /// Pause was pressed while the stream was still resolving; don't start it when ready.
@@ -580,6 +583,7 @@ final class SearchViewModel: ObservableObject {
         NSLog("[TuneUpQueue] play index=\(queueIndex ?? -1)/\(queue.count) id=\(item.id) title=\(item.title)")
         LibraryStore.shared.recordPlay(item)
         pausedWhileLoading = false
+        iframeSeekTarget = nil
         durationSeconds = Self.parseDurationSeconds(item.duration) ?? 0
         // The restored position only applies to the restored song, and never past its end.
         if !resume || pendingResumeID != item.id
@@ -697,7 +701,12 @@ final class SearchViewModel: ObservableObject {
                 guard let self else { return }
                 guard self.isIframeActive else { continue }
                 // Until a restored position is applied, keep showing (and saving) it, not 0.
-                if Date() >= self.ignoreIframeTicksUntil, self.pendingResumeSeconds == nil {
+                if let target = self.iframeSeekTarget {
+                    if abs(self.iframePlayer.currentTime - target) < 2.5 || Date() >= self.ignoreIframeTicksUntil {
+                        self.iframeSeekTarget = nil
+                    }
+                }
+                if self.iframeSeekTarget == nil, self.pendingResumeSeconds == nil {
                     self.elapsedSeconds = self.iframePlayer.currentTime
                 }
                 if self.iframePlayer.duration > 0 { self.durationSeconds = self.iframePlayer.duration }
@@ -1259,7 +1268,9 @@ final class SearchViewModel: ObservableObject {
             saveSession(force: true)
             return
         }
-        ignoreIframeTicksUntil = Date().addingTimeInterval(1.5)
+        // Hold the new spot until the video reports it (or give up after 10 s).
+        ignoreIframeTicksUntil = Date().addingTimeInterval(10)
+        iframeSeekTarget = target
         iframePlayer.seek(to: target)
         updateNowPlayingPlaybackState()
     }

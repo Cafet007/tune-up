@@ -450,6 +450,9 @@ private struct Scrubber: View {
     @ObservedObject var clock: PlaybackClock
     @StateObject private var drag = ScrubDrag()
 
+    /// Half the slider thumb's width: the thumb's centre never goes closer to the ends.
+    private static let thumbInset: CGFloat = 14
+
     var body: some View {
         let known = clock.duration > 0
         let duration = max(clock.duration, 1)
@@ -458,25 +461,37 @@ private struct Scrubber: View {
             Slider(
                 value: Binding(
                     get: { position },
-                    set: { value in
-                        if drag.isActive {
-                            drag.position = value
-                        } else {
-                            viewModel.seek(to: value) // VoiceOver adjustments
-                        }
-                    }
+                    // Touches go to the overlay below; this only runs for VoiceOver adjustments.
+                    set: { viewModel.seek(to: $0) }
                 ),
-                in: 0...duration,
-                onEditingChanged: { editing in
-                    drag.isActive = editing
-                    if !editing, let target = drag.position {
-                        // seek() shows the target at once, so the slider doesn't snap back.
-                        viewModel.seek(to: target)
-                    }
-                    drag.position = nil
-                }
+                in: 0...duration
             )
             .tint(.white)
+            .allowsHitTesting(false)
+            .overlay {
+                // The whole bar, plus some room above and below, follows the finger. A plain
+                // Slider only moves when the touch starts exactly on its small thumb, so a
+                // first swipe elsewhere on the bar did nothing.
+                GeometryReader { geo in
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onChanged { value in
+                                    guard known else { return }
+                                    drag.position = Self.value(at: value.location.x, width: geo.size.width, duration: duration)
+                                }
+                                .onEnded { value in
+                                    guard known else { return }
+                                    let target = Self.value(at: value.location.x, width: geo.size.width, duration: duration)
+                                    // seek() shows the target at once, so the bar doesn't snap back.
+                                    viewModel.seek(to: target)
+                                    drag.position = nil
+                                }
+                        )
+                }
+                .padding(.vertical, -14)
+            }
             .accessibilityIdentifier("scrubber")
             HStack {
                 Text(SearchViewModel.formatPlaybackTime(known ? position : clock.elapsed))
@@ -486,18 +501,21 @@ private struct Scrubber: View {
                     .accessibilityIdentifier("remainingTime")
             }
             .font(.caption.monospacedDigit())
-            .foregroundStyle(.white.opacity(0.7))
+            .foregroundStyle(.white.opacity(drag.position == nil ? 0.7 : 1))
         }
         .disabled(!known)
     }
+
+    private static func value(at x: CGFloat, width: CGFloat, duration: Double) -> Double {
+        let track = max(1, width - 2 * thumbInset)
+        let fraction = min(1, max(0, (x - thumbInset) / track))
+        return Double(fraction) * duration
+    }
 }
 
-/// The scrubber's drag state. A reference type on purpose: with @State, writes made in
-/// the Slider's onEditingChanged were sometimes lost to a value set arriving in the same
-/// instant, leaving a held position that froze the displayed time.
+/// The scrubber's drag state: the position under the finger while dragging.
 @MainActor
 private final class ScrubDrag: ObservableObject {
-    var isActive = false
     @Published var position: Double?
 }
 
