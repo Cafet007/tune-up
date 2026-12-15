@@ -91,23 +91,21 @@ struct NowPlayingView: View {
         ZStack {
             if let item = viewModel.selectedPlaybackItem {
                 GeometryReader { proxy in
-                    let artSize = min(proxy.size.width - 56, proxy.size.height * 0.42)
-                    VStack(spacing: 0) {
-                        topBar(item)
-                        Spacer(minLength: 12)
-                        artwork(item, size: artSize)
-                        Spacer(minLength: 16)
-                        VStack(spacing: 22) {
-                            titleRow(item)
-                            scrubber
-                            transport
-                            VolumeControl()
-                            controlBar(item)
+                    if proxy.size.width > proxy.size.height {
+                        landscapeLayout(item, in: proxy.size)
+                    } else {
+                        let artSize = min(proxy.size.width - 56, proxy.size.height * 0.42)
+                        VStack(spacing: 0) {
+                            topBar(item)
+                            Spacer(minLength: 12)
+                            artwork(item, size: artSize)
+                            Spacer(minLength: 16)
+                            controls(item, spacing: 22, showsVolume: true)
+                                .padding(.horizontal, 28)
+                                .padding(.bottom, 12)
                         }
-                        .padding(.horizontal, 28)
-                        .padding(.bottom, 12)
+                        .frame(maxWidth: .infinity)
                     }
-                    .frame(maxWidth: .infinity)
                 }
             } else {
                 ContentUnavailableView("Nothing Playing", systemImage: "music.note")
@@ -124,6 +122,43 @@ struct NowPlayingView: View {
                 .presentationDragIndicator(.visible)
         }
         .newPlaylistAlert(isPresented: $isCreatingPlaylist, adding: viewModel.selectedPlaybackItem)
+    }
+
+    // MARK: Layouts
+
+    private func controls(_ item: SearchItem, spacing: CGFloat, showsVolume: Bool) -> some View {
+        VStack(spacing: spacing) {
+            titleRow(item)
+            scrubber
+            transport
+            if showsVolume { VolumeControl() }
+            controlBar(item)
+        }
+    }
+
+    /// Landscape: artwork on the left, everything else in a column on the right, so the
+    /// transport and control bar stay on screen instead of falling below the fold.
+    private func landscapeLayout(_ item: SearchItem, in size: CGSize) -> some View {
+        let topBarHeight: CGFloat = 52
+        let artSize = max(120, min(size.height - topBarHeight - 24, size.width * 0.4))
+        // Short screens (iPhone in landscape is ~370 pt tall) drop the volume slider; the
+        // side buttons still work and AirPlay stays in the control bar.
+        let showsVolume = size.height >= 380
+        return VStack(spacing: 0) {
+            topBar(item)
+            HStack(spacing: 32) {
+                ArtworkView(urlString: item.thumbnailUrl, size: artSize)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .shadow(color: .black.opacity(0.45), radius: 20, y: 10)
+                    .scaleEffect(viewModel.isPlaying ? 1 : 0.9)
+                    .animation(.spring(response: 0.45, dampingFraction: 0.7), value: viewModel.isPlaying)
+                controls(item, spacing: showsVolume ? 12 : 10, showsVolume: showsVolume)
+                    .frame(maxWidth: 480)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 8)
+        }
     }
 
     // MARK: Backdrop

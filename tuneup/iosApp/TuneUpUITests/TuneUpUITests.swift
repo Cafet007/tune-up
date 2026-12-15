@@ -1241,3 +1241,102 @@ final class TuneUpWidgetUITests: XCTestCase {
         shot("7-playing")
     }
 }
+
+// MARK: - Landscape
+
+final class TuneUpLandscapeUITests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUp() {
+        continueAfterFailure = false
+        app = XCUIApplication()
+    }
+
+    override func tearDown() {
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    private func pause(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    private func snapshot(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    /// Every main control must be on screen and tappable in landscape, not cut off.
+    private func assertHittable(_ element: XCUIElement, _ what: String) {
+        XCTAssertTrue(element.waitForExistence(timeout: 10), "\(what) missing in landscape")
+        XCTAssertTrue(element.isHittable, "\(what) not reachable in landscape")
+    }
+
+    func testLandscapeLayouts() {
+        app.launchEnvironment["TUNEUP_AUTOPLAY_QUERY"] = "daft punk one more time"
+        app.launchEnvironment["TUNEUP_OPEN_PLAYER"] = "1"
+        app.launch()
+        let playPause = app.buttons["playPause"]
+        XCTAssertTrue(playPause.waitForExistence(timeout: 40))
+        let started = NSPredicate(format: "label == 'Pause'")
+        expectation(for: started, evaluatedWith: playPause)
+        waitForExpectations(timeout: 40)
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        pause(2)
+        snapshot("1-now-playing")
+        assertHittable(app.sliders["scrubber"], "scrubber")
+        assertHittable(playPause, "play/pause")
+        assertHittable(app.buttons["nextTrack"], "next")
+        assertHittable(app.buttons["previousTrack"], "previous")
+        assertHittable(app.buttons["Up Next"], "Up Next")
+        assertHittable(app.buttons["likeButton"], "like")
+        assertHittable(app.buttons["More"], "more menu")
+
+        // The slider seeks on the first drag in landscape too.
+        let slider = app.sliders["scrubber"]
+        slider.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)))
+        pause(1.5)
+        let seconds: (String) -> Double = { text in
+            text.trimmingCharacters(in: CharacterSet(charactersIn: "-")).split(separator: ":")
+                .compactMap { Double($0) }.reduce(0) { $0 * 60 + $1 }
+        }
+        let elapsed = seconds(app.staticTexts["elapsedTime"].label)
+        let total = elapsed + seconds(app.staticTexts["remainingTime"].label)
+        XCTAssertEqual(elapsed / total, 0.6, accuracy: 0.07, "landscape drag didn't seek (\(elapsed)/\(total))")
+
+        // Controls still work after rotating.
+        playPause.tap()
+        expectation(for: NSPredicate(format: "label == 'Play'"), evaluatedWith: playPause)
+        waitForExpectations(timeout: 10)
+        playPause.tap()
+
+        app.buttons["Up Next"].tap()
+        XCTAssertTrue(app.navigationBars["Queue"].waitForExistence(timeout: 5))
+        pause(1)
+        snapshot("2-queue")
+        app.buttons["closeQueue"].tap()
+        pause(1)
+
+        app.buttons["Close"].firstMatch.tap()
+        pause(1.5)
+        snapshot("3-search")
+        assertHittable(app.buttons["miniPlayer"], "mini player")
+
+        app.tabBars.buttons["Library"].firstMatch.tap()
+        pause(1.5)
+        snapshot("4-library")
+        app.tabBars.buttons["Settings"].firstMatch.tap()
+        pause(1.5)
+        snapshot("5-settings")
+
+        // Back to portrait: nothing stuck in the landscape layout.
+        XCUIDevice.shared.orientation = .portrait
+        pause(1.5)
+        app.buttons["miniPlayer"].tap()
+        assertHittable(app.sliders["scrubber"], "scrubber after rotating back")
+        snapshot("6-portrait-again")
+    }
+}
